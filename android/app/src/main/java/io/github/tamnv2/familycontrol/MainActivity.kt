@@ -161,11 +161,11 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
-        if (::lanReminder.isInitialized) lanReminder.start()
+        if (::lanReminder.isInitialized) lanReminder.resume()
         if (::root.isInitialized) render()
     }
     override fun onStop() {
-        if (::lanReminder.isInitialized) lanReminder.stop()
+        if (::lanReminder.isInitialized) lanReminder.pause()
         if (::localUsage.isInitialized) localUsage.hide()
         ++statsGeneration
         statistics=null; reading=false; statsStatus="Chưa đọc thống kê"
@@ -248,6 +248,10 @@ class MainActivity : Activity() {
                 })
                 body.addView(section("Quyền cần thiết").apply {
                     row(this,"Thông báo","Nhắc nghỉ ngơi",if(notificationPermission()) "Đã cấp" else "Chưa cấp")
+                    if(!notificationPermission()) addView(action("Cấp quyền thông báo") {
+                        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),93)
+                        else startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
+                    })
                     row(this,"Thống kê sử dụng","Chỉ đọc khi đồng ý",if(localUsage.canRead()) "Đã cấp" else "Chưa cấp")
                     row(this,"Mạng nội bộ","Wi-Fi trực tiếp",if(wifi()) "Sẵn sàng" else "Chưa sẵn sàng")
                     addView(action("Cài đặt quyền thống kê") { openStatsSettings() })

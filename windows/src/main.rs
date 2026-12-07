@@ -140,6 +140,7 @@ impl FamilyApp {
     fn online(&self)->bool { self.authenticated.iter().any(|p|p==&self.fingerprint) }
     fn selected(&self)->bool { self.config.devices.iter().any(|d|d.fingerprint==self.fingerprint&&!d.credential.is_empty()) }
     fn begin_pair(&mut self,ctx:&egui::Context,f:paired::Found){
+        if self.config.devices.len()>=100 && !self.config.devices.iter().any(|d|d.fingerprint==f.pin){self.result="Danh sách thiết bị đã đầy.".into();return}
         if !self.config.parent_pin.configured(){self.pin_open=true;self.pin_target=None;self.pin_error="Thiết lập PIN phụ huynh trước khi ghép nối.".into();return}
         let nonce=match paired::random_hex(16){Ok(n)=>n,Err(e)=>{self.result=e;return}};
         self.result=format!("So sánh mã {} trên APK và nhấn Kết nối. Chờ tối đa 45 giây.",paired::comparison(&f.pin,&nonce));

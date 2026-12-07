@@ -20,3 +20,6 @@ EXE/APK native đã được build trên CI. Android có ID/biệt danh, thông 
 Chỉ phát hành khi tích hợp EXE/APK thực tế, kiểm thử thiết bị thật, xác thực LAN, fail-safe, quyền riêng tư, profiling và ký APK release đều đạt. Không dùng bản debug để gắn tag chính thức. Không đưa khóa ký hoặc dữ liệu gia đình lên repo.
 
 Phát triển hệ thống bởi tamnv2.
+
+## Ghép nối LAN RC4
+Xem [luồng ghép nối tự động](docs/LAN_PAIRING_RC4.md). Thay thế thao tác nhập địa chỉ, chứng chỉ và mã phiên bằng tìm thiết bị cùng Wi-Fi, xác nhận một lần và tự xác thực lại khi ứng dụng mở. Chưa kiểm thử thực tế.

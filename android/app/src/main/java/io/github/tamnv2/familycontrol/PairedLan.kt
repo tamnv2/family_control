@@ -25,6 +25,38 @@ class PairedLan(private val activity:Activity, private val prefs:SharedPreferenc
     @Volatile private var session:Session?=null
     private var prompt:AlertDialog?=null
     private val lock=Any()
+    private val cm=activity.getSystemService(ConnectivityManager::class.java)
+    private var watching=false
+    private var signature=""
+    private val handler=android.os.Handler(android.os.Looper.getMainLooper())
+    private val networkChanged=Runnable {
+        if(watching){
+            val now=networkSignature()
+            if(now!=signature){signature=now;stop();start();changed()}
+        }
+    }
+    private fun networkSignature():String {
+        val net=cm.activeNetwork ?:return ""
+        val caps=cm.getNetworkCapabilities(net) ?:return ""
+        if(!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))return ""
+        val ips=cm.getLinkProperties(net)?.linkAddresses?.filter{it.address is Inet4Address&&it.address.isSiteLocalAddress} ?:return ""
+        return net.toString()+":"+ips.joinToString()
+    }
+    private fun networkEvent(){handler.removeCallbacks(networkChanged);handler.postDelayed(networkChanged,250)}
+    private val callback=object:ConnectivityManager.NetworkCallback(){
+        override fun onAvailable(network:android.net.Network){networkEvent()}
+        override fun onLost(network:android.net.Network){networkEvent()}
+        override fun onCapabilitiesChanged(network:android.net.Network,caps:NetworkCapabilities){networkEvent()}
+        override fun onLinkPropertiesChanged(network:android.net.Network,props:android.net.LinkProperties){networkEvent()}
+    }
+    fun resume(){
+        if(!watching){watching=true;signature=networkSignature();try{cm.registerDefaultNetworkCallback(callback)}catch(_:Exception){}}
+        start()
+    }
+    fun pause(){
+        if(watching){watching=false;try{cm.unregisterNetworkCallback(callback)}catch(_:Exception){}}
+        handler.removeCallbacks(networkChanged);stop()
+    }
     private class Session {
         val stopped=AtomicBoolean(false)
         @Volatile var server:SSLServerSocket?=null
@@ -58,7 +90,7 @@ class PairedLan(private val activity:Activity, private val prefs:SharedPreferenc
         prompt?.dismiss(); prompt=null
     }
     fun start() {
-        if(!enabled() || session!=null) return
+        if(!watching || !enabled() || session!=null) return
         val s=Session(); session=s
         Thread { serve(s) }.start()
     }
