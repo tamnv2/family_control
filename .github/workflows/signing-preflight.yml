@@ -1,0 +1,46 @@
+name: Android signing preflight (no release)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/signing-preflight.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate keystore and private key without exposing secrets
+        shell: bash
+        env:
+          FC_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FC_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FC_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FC_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in FC_KEYSTORE_B64 FC_STORE_PASS FC_ALIAS FC_KEY_PASS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Required signing secret is missing: $name"
+              exit 1
+            fi
+          done
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          if ! printf '%s' "$FC_KEYSTORE_B64" | base64 --decode > "$work/release.jks" 2>/dev/null; then
+            echo "::error::Keystore Base64 is invalid."
+            exit 1
+          fi
+          unset FC_KEYSTORE_B64
+          if ! keytool -list -keystore "$work/release.jks" -alias "$FC_ALIAS" -storepass:env FC_STORE_PASS > /dev/null 2>&1; then
+            echo "::error::Keystore, store password or alias is invalid."
+            exit 1
+          fi
+          if ! keytool -certreq -keystore "$work/release.jks" -alias "$FC_ALIAS" -storepass:env FC_STORE_PASS -keypass:env FC_KEY_PASS -file "$work/proof.csr" > /dev/null 2>&1; then
+            echo "::error::Private key or key password is invalid."
+            exit 1
+          fi
+          echo "PASS: keystore readable, alias found, private key usable."
+          echo "No APK signed, no release published and no signing material uploaded."
