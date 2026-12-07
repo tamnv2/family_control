@@ -1,6 +1,6 @@
 # Release gate — Family Control 1.0.0
 
-Status: BLOCKED (not a release candidate). No production binaries or device evidence yet.
+Status: BLOCKED (not a release candidate). Development builds exist; no production binaries or device evidence yet.
 
 - G0: owner scope Revision 2 approved; remaining proposed numeric defaults require confirmation before release.
 - G1: Rust/Kotlin UI, trusted LAN pairing, transport, overlay, scheduler, local statistics, consent, retention and limits integration — NOT VERIFIED.
@@ -11,5 +11,7 @@ Status: BLOCKED (not a release candidate). No production binaries or device evid
 - G6: publication only after preceding gates; no debug APK or unverified binary labeled v1.0.0.
 
 Core CI is not a substitute for end-to-end or physical hardware tests. APK release key must remain outside source control. Windows unsigned status must be disclosed if accepted by owner. No private device information or secret in CI.
+
+A foreground-only one-use LAN reminder integration exists; no physical end-to-end evidence. This does not implement persistent pairing, remote data collection, or overlay enforcement.
 
 Open implementation work: native UI, lifecycle and permission consent, authenticated pairing, LAN transport, scheduling and overrides, local database, statistics quality and alert handling, device profiling and release pipeline.

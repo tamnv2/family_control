@@ -20,7 +20,7 @@ import android.view.WindowInsets
 import android.widget.*
 import java.util.UUID
 
-/** Standalone local development build. No network permission, no background service, no system overlay.
+/** Local development build. Network access is limited to an explicitly opened LAN reminder session. No background service or system overlay.
  * Local statistics are opt-in and user-triggered only. */
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("preview", Context.MODE_PRIVATE) }
@@ -87,7 +87,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(10), dp(20), dp(10))
             addView(label("Family Control", 24f, true))
-            addView(label("Bản phát triển · chỉ dữ liệu tại thiết bị", 13f))
+            addView(label("Family Control · nhắc nghỉ ngơi và thống kê cục bộ", 13f))
         }
         root.addView(header)
         val body = LinearLayout(this).apply {
@@ -136,7 +136,7 @@ class MainActivity : Activity() {
             2 -> {
                 val b = block()
                 b.addView(label("Quản lý", 20f, true))
-                b.addView(label("Chưa bật quản lý từ xa. Không có lớp phủ hoặc dịch vụ chạy nền."))
+                b.addView(label("Không có lớp phủ hoặc dịch vụ chạy nền. Phiên LAN phải được mở tại đây."))
                 b.addView(label("Cài đặt cục bộ được bảo vệ bằng PIN phụ huynh. Nhắc nghỉ ngơi bằng thông báo, không khóa hệ điều hành."))
                 b.addView(action("Cài đặt phụ huynh") { parentSettings.open() })
                 b.addView(action("Hủy nhắc nghỉ ngơi") {

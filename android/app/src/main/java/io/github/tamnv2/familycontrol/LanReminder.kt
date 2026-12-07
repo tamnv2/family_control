@@ -7,6 +7,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.widget.TextView
@@ -33,7 +35,11 @@ class LanReminder(private val activity: Activity) {
         val stopped = AtomicBoolean(false)
         @Volatile var server: SSLServerSocket? = null
         @Volatile var peer: SSLSocket? = null
-        fun close() {
+        @Synchronized fun scheduleIfActive(context: Context, minutes: Int, deadline: Long): Boolean {
+            if (stopped.get() || SystemClock.elapsedRealtime() >= deadline) return false
+            return RestReminder.schedule(context, minutes)
+        }
+        @Synchronized fun close() {
             stopped.set(true)
             try { peer?.close() } catch (_: Exception) {}
             try { server?.close() } catch (_: Exception) {}
@@ -65,6 +71,13 @@ class LanReminder(private val activity: Activity) {
                 it.setOnDismissListener { s.close(); if (session === s) { session = null; dialog = null } }
                 it.show()
             }
+        val handler = Handler(Looper.getMainLooper())
+        val deadline = SystemClock.elapsedRealtime() + 120000
+        val expire = Runnable {
+            s.close()
+            if (session === s && dialog?.isShowing == true) text.text = "Phiên đã hết hạn. Mở lại nếu cần."
+        }
+        handler.postDelayed(expire, 120000)
         Thread {
             fun show(message: String) = activity.runOnUiThread {
                 if (session === s && dialog?.isShowing == true) text.text = message
@@ -114,7 +127,6 @@ class LanReminder(private val activity: Activity) {
                 server.enabledProtocols = server.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
                 server.bind(InetSocketAddress(address, 0))
                 server.soTimeout = 1000
-                val deadline = SystemClock.elapsedRealtime() + 120000
                 show("Địa chỉ: ${address.hostAddress}:${server.localPort}\n\nMã chứng chỉ:\n$fingerprint\n\nMã phiên:\n$code\n\nChỉ nhập trên EXE của phụ huynh. Phiên hết hạn sau 120 giây. Đóng cửa sổ để dừng.")
                 var attempts = 0
                 while (!s.stopped.get() && sameWifi() && SystemClock.elapsedRealtime() < deadline && attempts < 6) {
@@ -142,7 +154,7 @@ class LanReminder(private val activity: Activity) {
                         if (parts.size != 3 || parts[0] != "FC1" || !MessageDigest.isEqual(parts[1].toByteArray(), code.toByteArray())) continue
                         val minutes = parts[2].toIntOrNull() ?: continue
                         if (minutes !in 1..120) continue
-                        val ok = notifications.areNotificationsEnabled() && RestReminder.schedule(activity.applicationContext, minutes)
+                        val ok = notifications.areNotificationsEnabled() && s.scheduleIfActive(activity.applicationContext, minutes, deadline)
                         peer.outputStream.write(if (ok) "OK\n".toByteArray() else "ERR\n".toByteArray())
                         peer.outputStream.flush()
                         show(if (ok) "Đã nhận và đặt nhắc nghỉ ngơi sau $minutes phút. Phiên đã đóng." else "Không đặt được nhắc. Phiên đã đóng.")
@@ -157,7 +169,7 @@ class LanReminder(private val activity: Activity) {
                 show("Phiên đã kết thúc. Không nhận thêm yêu cầu.")
             } catch (_: Exception) {
                 show("Không mở được phiên LAN. Kiểm tra Wi-Fi riêng và quyền thông báo.")
-            } finally { s.close() }
+            } finally { s.close(); handler.removeCallbacks(expire) }
         }.start()
     }
 }

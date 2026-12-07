@@ -61,11 +61,35 @@ pub fn send_reminder(address: &str, fingerprint: &str, code: &str, minutes: u16)
     write!(stream, "FC1 {} {}\n", code, minutes).map_err(|_| "Kết nối TLS hoặc mã chứng chỉ không hợp lệ")?;
     stream.flush().map_err(|_| "Không gửi được lệnh")?;
     let mut response = Vec::new();
+    let mut terminated = false;
     for _ in 0..16 {
         let mut b = [0u8];
         stream.read_exact(&mut b).map_err(|_| "Chưa nhận xác nhận từ APK")?;
-        if b[0] == b'\n' { break; }
+        if b[0] == b'\n' { terminated = true; break; }
         response.push(b[0]);
     }
-    if response == b"OK" { Ok(()) } else { Err("APK từ chối hoặc phiên đã hết hạn".into()) }
+    if terminated && response == b"OK" { Ok(()) } else { Err("APK từ chối hoặc phiên đã hết hạn".into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_public_and_invalid_addresses_before_connecting() {
+        let pin = "00".repeat(32);
+        let code = "11".repeat(16);
+        for address in ["8.8.8.8:443", "127.0.0.1:1234", "[::1]:1234", "192.168.1.2:0", "bad"] {
+            assert!(send_reminder(address, &pin, &code, 15).is_err());
+        }
+    }
+    #[test]
+    fn rejects_malformed_pin_token_and_duration() {
+        let pin = "00".repeat(32);
+        let code = "11".repeat(16);
+        let address = "192.168.1.2:4567";
+        assert!(send_reminder(address, "bad", &code, 15).is_err());
+        assert!(send_reminder(address, &pin, "1234", 15).is_err());
+        assert!(send_reminder(address, &pin, &code, 0).is_err());
+        assert!(send_reminder(address, &pin, &code, 121).is_err());
+    }
 }

@@ -14,7 +14,7 @@
 
 ## Hiện trạng
 EXE/APK native đã được build trên CI. Android có ID/biệt danh, thông tin phần cứng/pin, và mã đọc thống kê cục bộ theo yêu cầu, có đồng ý và quyền hệ thống. Không đọc nền, không truyền thống kê ra mạng. Core xác thực mã mở tại chỗ có kiểm thử đơn vị nhưng chưa tích hợp lớp cảnh báo.
-Chưa có ghép nối LAN, điều khiển từ xa, lịch, PIN quản lý, lịch sử và giới hạn ứng dụng hoàn chỉnh. Xem docs/RELEASE_GATE.md.
+Đã bổ sung PIN phụ huynh, nhắc nghỉ ngơi cục bộ và phiên LAN có xác nhận tại APK để gửi một lệnh nhắc nghỉ ngơi, dùng TLS và mã phiên ngẫu nhiên. Chưa có ghép nối lâu dài, lớp phủ, đồng bộ lịch sử hay giới hạn ứng dụng hoàn chỉnh. Chưa kiểm thử LAN trên thiết bị thật. Xem docs/LAN_REMINDER.md và docs/RELEASE_GATE.md.
 
 ## Phát hành
 Chỉ phát hành khi tích hợp EXE/APK thực tế, kiểm thử thiết bị thật, xác thực LAN, fail-safe, quyền riêng tư, profiling và ký APK release đều đạt. Không dùng bản debug để gắn tag chính thức. Không đưa khóa ký hoặc dữ liệu gia đình lên repo.
