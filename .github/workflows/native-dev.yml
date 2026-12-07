@@ -1,0 +1,45 @@
+name: Native development builds (not release)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - 'android/**'
+      - '.github/workflows/native-dev.yml'
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --manifest-path windows/Cargo.toml
+      - run: cargo +stable build --manifest-path windows/Cargo.toml --release --features desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FamilyControl-windows-dev
+          path: windows/target/release/FamilyControl.exe
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build development APK
+        working-directory: android
+        run: gradle --no-daemon lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FamilyControl-android-dev
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
