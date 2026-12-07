@@ -57,7 +57,7 @@ jobs:
           unset FC_KEYSTORE_B64
           tools="$ANDROID_HOME/build-tools/35.0.0"
           input="android/app/build/outputs/apk/release/app-release-unsigned.apk"
-          "$tools/aapt" dump badging "$input" | grep -q "package: name='io.github.tamnv2.familycontrol.dev'"
+          "$tools/aapt" dump badging "$input" | grep -q "package: name='io.github.tamnv2.familycontrol'"
           mkdir -p "$work/output"
           "$tools/zipalign" -P 16 -f 4 "$input" "$work/aligned.apk"
           if ! "$tools/apksigner" sign --ks "$work/release.jks" --ks-key-alias "$FC_ALIAS" --ks-pass env:FC_STORE_PASS --key-pass env:FC_KEY_PASS --out "$work/output/FamilyControl-integration.apk" "$work/aligned.apk" > /dev/null 2>&1; then

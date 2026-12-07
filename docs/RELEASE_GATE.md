@@ -1,17 +1,18 @@
 # Release gate — Family Control 1.0.0
 
-Status: BLOCKED (not a release candidate). Development builds exist; no production binaries or device evidence yet.
+Status: **BLOCKED for stable release; signed candidate build permitted.** The owner approved transparent management with ordinary Android permissions. See TRANSPARENT_SCOPE.md. No hidden monitoring, anti-uninstall, persistent enforcement or remote collection of application activity. This approval does not certify a build or waive testing.
 
-- G0: owner scope Revision 2 approved; remaining proposed numeric defaults require confirmation before release.
-- G1: Rust/Kotlin UI, trusted LAN pairing, transport, overlay, scheduler, local statistics, consent, retention and limits integration — NOT VERIFIED.
-- G2: local recovery, monotonic deadlines, owner stop/uninstall, no replay/relock — NOT VERIFIED on Android.
-- G3: authenticated encrypted LAN, no WAN/mobile fallback, permissions/consent/retention — NOT VERIFIED.
-- G4: UI screenshot parity and real device battery/CPU/RAM/latency/soak — NOT VERIFIED.
-- G5: reproducible Windows EXE and stable privately signed APK; install/update tests and checksums — NOT VERIFIED.
-- G6: publication only after preceding gates; no debug APK or unverified binary labeled v1.0.0.
+| Gate | Evidence required | Status |
+|---|---|---|
+| G0 | Scope confirmed; disclose per-session consent, notification-only reminders, local statistics, missing original UI parity and any other limitations | revised scope accepted; exact candidate limits documented; unsigned EXE decision remains unconfirmed |
+| G1 | Native UI, consented LAN reminder and daily schedule, local data, retention, limit warnings, PIN behavior | source integrated; full end-to-end verification pending |
+| G2 | Cancel reminders, revoke permissions, stop/uninstall, expired sessions and wrong credentials | device tests pending |
+| G3 | TLS pin/one-use secret, Wi-Fi-only server, no data upload or mobile fallback | unit tests exist; device/network validation pending |
+| G4 | Windows/Android install and UI in light/dark, battery, memory, network and reliability | physical device tests pending |
+| G5 | Non-debug APK signed by owner key; EXE signature status disclosed, checksums, update continuity | signing preflight PASS; candidate workflow must verify outputs; update tests pending |
+| G6 | Stable release only when applicable gates above pass with evidence | BLOCKED |
 
-Core CI is not a substitute for end-to-end or physical hardware tests. APK release key must remain outside source control. Windows unsigned status must be disclosed if accepted by owner. No private device information or secret in CI.
+Do not publish v1.0.0 or replace missing evidence with guesses. No production key or secret may be committed, exported or logged. GitHub Actions artifacts explicitly labeled as candidates are for testing, not stable releases. The approved key is used only to sign the non-debug candidate; debug has a separate app ID. The older Revision 2 draft retains historical requested features; TRANSPARENT_SCOPE.md documents the agreed transparent direction and current limits without declaring them production-ready.
 
-A foreground-only one-use LAN reminder integration exists; no physical end-to-end evidence. This does not implement persistent pairing, remote data collection, or overlay enforcement.
-
-Open implementation work: native UI, lifecycle and permission consent, authenticated pairing, LAN transport, scheduling and overrides, local database, statistics quality and alert handling, device profiling and release pipeline.
+## Physical validation
+See DEVICE_ACCEPTANCE.md. Do not demand the owner repeat signing configuration already verified. No release tag or GitHub Release may be created merely because CI passes.

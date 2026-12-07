@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-    <application android:allowBackup="false" android:label="Family Control Dev" android:icon="@drawable/ic_family" android:theme="@style/AppTheme" android:supportsRtl="true">
+    <application android:allowBackup="false" android:label="Family Control" android:icon="@drawable/ic_family" android:theme="@style/AppTheme" android:supportsRtl="true">
         <receiver android:name=".RestReminder" android:exported="false"/>
         <receiver android:name=".DailyRestReminder" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true">

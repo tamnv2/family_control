@@ -6,11 +6,14 @@ android {
     namespace = "io.github.tamnv2.familycontrol"
     compileSdk = 35
     defaultConfig {
-        applicationId = "io.github.tamnv2.familycontrol.dev"
+        applicationId = "io.github.tamnv2.familycontrol"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0-dev"
+        versionCode = 10000
+        versionName = "1.0.0-rc.1"
+    }
+    buildTypes {
+        debug { applicationIdSuffix = ".dev"; versionNameSuffix = "-debug" }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
