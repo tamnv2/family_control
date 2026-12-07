@@ -20,6 +20,10 @@ impl Default for Preferences {
 }
 struct FamilyApp {
     page: usize,
+    tab: usize,
+    show_connection: bool,
+    rename_open: bool,
+    rename_value: String,
     config: Preferences,
     file: Option<PathBuf>,
     notice: String,
@@ -48,7 +52,7 @@ impl FamilyApp {
             .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         config.devices.retain(|d| d.fingerprint.len() == 64 && d.fingerprint.bytes().all(|b| b.is_ascii_hexdigit()));
         config.devices.truncate(100);
-        Self { page: 0, config, file, notice: String::new(), address: String::new(),
+        Self { page: 0, tab: 0, show_connection: false, rename_open: false, rename_value: String::new(), config, file, notice: String::new(), address: String::new(),
             fingerprint: String::new(), code: String::new(), alias: String::new(), minutes: 30,
             hour: 20, minute: 30, result: String::new(), pending: None }
     }
@@ -109,6 +113,72 @@ impl FamilyApp {
             ui.small("Không lưu mã phiên hoặc IP. Phải mở phiên mới trên APK cho lần tiếp theo. ACK chỉ xác nhận đã đặt lịch, không xác nhận thông báo đã hiển thị.");
         });
     }
+    fn selected(&self) -> bool {
+        self.config.devices.iter().any(|d| d.fingerprint == self.fingerprint)
+    }
+    fn dashboard(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.vertical(|ui| {
+                ui.small("Thiết bị / Chi tiết");
+                ui.label(egui::RichText::new(if self.alias.is_empty() { "Thiết bị gia đình" } else { &self.alias }).size(24.0).strong());
+                ui.small(if self.selected() { "Đã ghi nhớ · cần phiên LAN mới" } else { "Chưa chọn thiết bị đã xác thực" });
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add_enabled(self.pending.is_none(), egui::Button::new(egui::RichText::new("Nhắc nghỉ").strong()).fill(accent(ui))).clicked() { self.show_connection = true; }
+                if ui.add_enabled(self.selected(), egui::Button::new("Đổi tên")).clicked() { self.rename_value = self.alias.clone(); self.rename_open = true; }
+                if ui.button("Thiết bị").clicked() { self.tab = 5; }
+            });
+        });
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in ["Tổng quan","Phần cứng & pin","Ứng dụng","Lưu lượng mạng","Lịch sử","Cài đặt thiết bị"].iter().enumerate() {
+                if tab_button(ui,self.tab==i,name).clicked() { self.tab=i; }
+            }
+        });
+        ui.separator();
+        ui.add_space(8.0);
+        card(ui, |ui| { ui.small("Dữ liệu thiết bị: chưa chia sẻ từ Android · Không có số liệu từ xa"); });
+        ui.add_space(10.0);
+        match self.tab {
+            0 => {
+                metrics(ui, &["Thời gian sử dụng hôm nay","Pin hiện tại","Wi-Fi hôm nay","Dữ liệu di động"]);
+                ui.add_space(10.0);
+                ui.columns(2, |cols| {
+                    card(&mut cols[0], |ui| { section(ui,"Ứng dụng sử dụng nhiều"); empty(ui,"Xem thống kê đã cấp quyền trên APK",120.0); });
+                    card(&mut cols[1], |ui| {
+                        section(ui,"Trạng thái quản lý");
+                        pair(ui,"Lịch tiếp theo","Xem trên Android");
+                        pair(ui,"Phiên LAN","Cần xác nhận");
+                        pair(ui,"Thống kê","Cục bộ");
+                        if ui.button("Xem lịch tự động").clicked() { self.page=1; }
+                    });
+                });
+                ui.add_space(10.0);
+                chart_empty(ui,"Thời gian sử dụng 7 ngày");
+            }
+            1 => ui.columns(2, |cols| {
+                card(&mut cols[0], |ui| { section(ui,"Thông tin thiết bị"); for k in ["Hãng / Model","Phiên bản Android","Kiến trúc CPU","RAM tổng","RAM khả dụng","Bộ nhớ","Bộ nhớ còn trống"] { pair(ui,k,"—"); } });
+                card(&mut cols[1], |ui| { section(ui,"Pin & trạng thái"); for k in ["Mức pin","Nhiệt độ","Điện áp","Đang sạc","Tình trạng","Cập nhật"] { pair(ui,k,"—"); } });
+            }),
+            2 => card(ui, |ui| { section(ui,"Thời gian sử dụng ứng dụng · Hôm nay"); empty(ui,"Thống kê và giới hạn ứng dụng được quản lý trực tiếp trên APK.",160.0); }),
+            3 => {
+                metrics(ui,&["Wi-Fi tải xuống","Wi-Fi tải lên","Di động tải xuống","Di động tải lên"]);
+                ui.add_space(10.0);
+                card(ui, |ui| { section(ui,"Kết nối hiện tại"); pair(ui,"IP nội bộ","Chỉ hiện trong phiên"); pair(ui,"Chất lượng Wi-Fi","—"); pair(ui,"Phạm vi dữ liệu","Tổng cục bộ trên Android"); pair(ui,"Trạng thái","Không đồng bộ từ xa"); });
+            }
+            4 => { chart_empty(ui,"7 ngày gần nhất"); ui.add_space(10.0); card(ui, |ui| { section(ui,"Dữ liệu theo ngày"); ui.horizontal(|ui| { for t in ["Ngày","Sử dụng","Wi-Fi","Di động","Trạng thái"] { ui.add_sized([ui.available_width()/5.0,24.0],egui::Label::new(t)); } }); ui.separator(); empty(ui,"Lịch sử được lưu trên Android.",70.0); }); }
+            _ => {
+                ui.columns(2, |cols| {
+                    card(&mut cols[0], |ui| { section(ui,"Thống kê & lưu trữ"); pair(ui,"Lưu lịch sử","Cài trên APK"); pair(ui,"Thu thập thống kê","Cần đồng ý"); pair(ui,"Đồng bộ","Không sử dụng"); });
+                    card(&mut cols[1], |ui| { section(ui,"An toàn & kết nối"); pair(ui,"Mất mạng","Không khóa"); pair(ui,"Lịch ngoại tuyến","Lịch nhắc trên APK"); pair(ui,"Phiên LAN","120 giây"); });
+                });
+                ui.add_space(10.0);
+                self.devices(ui);
+            }
+        }
+        ui.add_space(12.0);
+        if !self.result.is_empty() { ui.label(&self.result); }
+    }
     fn devices(&mut self, ui: &mut egui::Ui) {
         ui.heading("Thiết bị ghi nhớ");
         ui.small("Chỉ ghi nhớ biệt danh và chứng chỉ đã xác thực; không theo dõi trạng thái trực tuyến.");
@@ -166,24 +236,39 @@ impl eframe::App for FamilyApp {
             "dark" => egui::ThemePreference::Dark,
             _ => egui::ThemePreference::System,
         });
-        egui::TopBottomPanel::top("header").show(ctx, |ui| {
+        apply_palette(ctx);
+        /*egui::TopBottomPanel::top("header").show(ctx, |ui| {
             ui.add_space(10.0);
             ui.horizontal(|ui| { ui.heading("Family Control"); ui.separator(); ui.label("Quản lý thời gian · LAN nội bộ"); });
             ui.add_space(10.0);
         });
+        */
         egui::TopBottomPanel::bottom("footer").show(ctx, |ui| {
-            ui.horizontal(|ui| { ui.small("Phát triển hệ thống bởi tamnv2"); ui.separator(); ui.small("1.0.0 · ứng viên kiểm thử"); });
+            ui.horizontal(|ui| { ui.small("Phát triển hệ thống bởi tamnv2"); ui.separator(); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.small("Family Control · 1.0.0-rc.2"); }); });
         });
         egui::SidePanel::left("navigation").exact_width(175.0).show(ctx, |ui| {
-            ui.add_space(12.0);
-            for (i,name) in ["Thiết bị", "Lịch nhắc", "Cài đặt", "Thông tin"].iter().enumerate() {
-                if ui.selectable_value(&mut self.page,i,*name).clicked() { self.code.clear(); }
-                ui.add_space(8.0);
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                let (r,_) = ui.allocate_exact_size(egui::vec2(30.0,30.0),egui::Sense::hover());
+                ui.painter().rect_filled(r,7.0,accent(ui));
+                ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,"FC",egui::FontId::proportional(13.0),egui::Color32::WHITE);
+                ui.vertical(|ui| { ui.strong("Family Control"); ui.small("Quản lý thời gian"); });
+            });
+            ui.add_space(22.0);
+            for (i,name) in ["Thiết bị", "Lịch tự động", "Cài đặt", "Thông tin"].iter().enumerate() {
+                let b = egui::Button::new(egui::RichText::new(*name).strong()).fill(if self.page==i { ui.visuals().selection.bg_fill } else { egui::Color32::TRANSPARENT });
+                if ui.add_sized([ui.available_width(),32.0],b).clicked() { self.page=i; self.code.clear(); }
+                ui.add_space(4.0);
             }
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui| {
+                ui.small("Chỉ kết nối theo phiên");
+                ui.label(egui::RichText::new("Mạng nội bộ").strong());
+                ui.separator();
+            });
         });
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| match self.page {
-                0 => { self.devices(ui); ui.add_space(16.0); self.connection(ui,ctx,false); }
+                0 => { self.dashboard(ui); }
                 1 => { ui.heading("Lịch nghỉ hằng ngày"); self.connection(ui,ctx,true); }
                 2 => {
                     ui.heading("Cài đặt");
@@ -206,8 +291,56 @@ impl eframe::App for FamilyApp {
             });
             ui.small(&self.notice);
         });
+        if self.show_connection {
+            let mut open=true;
+            egui::Window::new("Nhắc nghỉ ngơi qua LAN").open(&mut open).collapsible(false).resizable(true).default_width(440.0)
+                .anchor(egui::Align2::CENTER_CENTER,egui::Vec2::ZERO).show(ctx,|ui| self.connection(ui,ctx,false));
+            if !open { self.show_connection=false; self.code.clear(); }
+        }
+        if self.rename_open {
+            let mut close=false;
+            egui::Window::new("Đổi tên ghi nhớ").collapsible(false).resizable(false).default_width(340.0)
+                .anchor(egui::Align2::CENTER_CENTER,egui::Vec2::ZERO).show(ctx,|ui| {
+                    ui.label("Tên thiết bị");
+                    ui.add(egui::TextEdit::singleline(&mut self.rename_value).char_limit(60).desired_width(320.0));
+                    ui.small("Chỉ đổi biệt danh; chứng chỉ xác thực không đổi.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Hủy").clicked() { close=true; }
+                        if ui.button("Xác nhận").clicked() && !self.rename_value.trim().is_empty() {
+                            self.alias=self.rename_value.trim().to_owned();
+                            if let Some(d)=self.config.devices.iter_mut().find(|d| d.fingerprint==self.fingerprint) { d.alias=self.alias.clone(); }
+                            self.save(); close=true;
+                        }
+                    });
+                });
+            if close { self.rename_open=false; }
+        }
     }
 }
+fn rgb(r:u8,g:u8,b:u8)->egui::Color32 { egui::Color32::from_rgb(r,g,b) }
+fn accent(ui:&egui::Ui)->egui::Color32 { if ui.visuals().dark_mode { rgb(91,139,223) } else { rgb(35,86,187) } }
+fn apply_palette(ctx:&egui::Context) {
+    let dark=ctx.style().visuals.dark_mode;
+    let mut v=if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    v.panel_fill=if dark { rgb(18,25,34) } else { rgb(243,246,250) };
+    v.window_fill=if dark { rgb(24,33,44) } else { egui::Color32::WHITE };
+    v.faint_bg_color=if dark { rgb(35,48,62) } else { rgb(231,237,244) };
+    v.selection.bg_fill=if dark { rgb(40,63,99) } else { rgb(224,234,254) };
+    v.selection.stroke=egui::Stroke::new(1.0,if dark { rgb(152,188,255) } else { rgb(31,83,180) });
+    ctx.set_visuals(v);
+    ctx.style_mut(|s| { s.spacing.item_spacing=egui::vec2(8.0,8.0); s.spacing.button_padding=egui::vec2(10.0,6.0); });
+}
+fn card(ui:&mut egui::Ui, body:impl FnOnce(&mut egui::Ui)) {
+    let fill=ui.visuals().window_fill;
+    let stroke=if ui.visuals().dark_mode { rgb(44,59,76) } else { rgb(215,224,235) };
+    egui::Frame::none().fill(fill).stroke(egui::Stroke::new(1.0,stroke)).rounding(egui::Rounding::same(8.0)).inner_margin(egui::Margin::same(12.0)).show(ui,|ui| { ui.set_min_width(ui.available_width()); body(ui); });
+}
+fn section(ui:&mut egui::Ui,t:&str) { ui.label(egui::RichText::new(t).size(15.0).strong()); ui.separator(); }
+fn pair(ui:&mut egui::Ui,k:&str,v:&str) { ui.horizontal(|ui| { ui.strong(k); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| { ui.label(v); }); }); ui.separator(); }
+fn empty(ui:&mut egui::Ui,text:&str,h:f32) { ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),h),egui::Layout::centered_and_justified(egui::Direction::TopDown),|ui| { ui.label(egui::RichText::new(text).weak()); }); }
+fn metrics(ui:&mut egui::Ui,names:&[&str;4]) { ui.columns(4,|cols| { for (i,c) in cols.iter_mut().enumerate() { card(c,|ui| { ui.small(names[i]); ui.label(egui::RichText::new("—").size(25.0).strong()); ui.small("Chưa có dữ liệu"); }); } }); }
+fn chart_empty(ui:&mut egui::Ui,title:&str) { card(ui,|ui| { section(ui,title); empty(ui,"Chưa có dữ liệu chia sẻ",110.0); ui.columns(7,|cols| { for (i,c) in cols.iter_mut().enumerate() { c.vertical_centered(|ui| { ui.small(format!("N-{}",6-i)); }); } }); }); }
+fn tab_button(ui:&mut egui::Ui,active:bool,name:&str)->egui::Response { ui.add(egui::Button::new(egui::RichText::new(name).strong()).fill(if active {ui.visuals().selection.bg_fill} else {egui::Color32::TRANSPARENT})) }
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1080.0,760.0]).with_min_inner_size([760.0,480.0]),
