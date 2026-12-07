@@ -1,0 +1,72 @@
+name: Signed Android integration build (not public release)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/signed-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install required SDK
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+      - name: Build non-debug integration APK
+        working-directory: android
+        run: gradle --no-daemon lintRelease assembleRelease
+      - name: Sign and verify integration APK
+        shell: bash
+        env:
+          FC_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FC_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FC_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FC_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          for name in FC_KEYSTORE_B64 FC_STORE_PASS FC_ALIAS FC_KEY_PASS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Signing configuration is incomplete."
+              exit 1
+            fi
+          done
+          printf '%s' "$FC_KEYSTORE_B64" | base64 --decode > "$work/release.jks"
+          unset FC_KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          input="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          "$tools/aapt" dump badging "$input" | grep -q "package: name='io.github.tamnv2.familycontrol.dev'"
+          mkdir -p "$work/output"
+          "$tools/zipalign" -P 16 -f 4 "$input" "$work/aligned.apk"
+          if ! "$tools/apksigner" sign --ks "$work/release.jks" --ks-key-alias "$FC_ALIAS" --ks-pass env:FC_STORE_PASS --key-pass env:FC_KEY_PASS --out "$work/output/FamilyControl-integration.apk" "$work/aligned.apk" > /dev/null 2>&1; then
+            echo "::error::APK signing failed."
+            exit 1
+          fi
+          "$tools/apksigner" verify --verbose "$work/output/FamilyControl-integration.apk"
+          "$tools/zipalign" -c -P 16 4 "$work/output/FamilyControl-integration.apk"
+          # Validate actual APK signing but do not distribute test builds signed by the production key.
+          # Only report a checksum for the transient APK. It and all signing material are removed by trap.
+          sha256sum "$work/output/FamilyControl-integration.apk" | awk '{print "Integration APK SHA256: " $1}'
+          echo "Signed APK verified; not uploaded or published. Production scope and device gates remain required."
