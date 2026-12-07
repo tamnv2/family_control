@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private var statistics: LocalUsagePanel.Dashboard? = null
     private var reading = false
     private var statsStatus = "Chưa đọc thống kê"
+    private var statsGeneration=0
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private fun color(light: String, night: String) = Color.parseColor(if (dark) night else light)
     private val bg get() = color("#F4F6F9", "#10161E")
@@ -92,12 +93,20 @@ class MainActivity : Activity() {
     }
     private fun refreshStats() {
         if (reading) return
+        val request=++statsGeneration
         reading=true; statsStatus="Đang đọc thống kê…"; render()
         localUsage.loadDashboard { data ->
+            if(request!=statsGeneration || isFinishing || isDestroyed) return@loadDashboard
             reading=false; statistics=data
             statsStatus=if(data==null) "Cần đồng ý và cấp quyền thống kê." else "Cập nhật: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
             render()
         }
+    }
+    private fun openStatsSettings() {
+        ++statsGeneration
+        reading=false; statistics=null; statsStatus="Chưa đọc thống kê"
+        render()
+        localUsage.show { if(!isFinishing && !isDestroyed) render() }
     }
     private fun renderStats(body:LinearLayout) {
         if (!localUsage.canRead()) statistics=null
@@ -105,7 +114,7 @@ class MainActivity : Activity() {
         body.addView(block().apply {
             addView(label(statsStatus,12f))
             addView(action("Đọc thống kê hôm nay") { refreshStats() }.apply { isEnabled=!reading })
-            addView(action("Quyền và lịch sử thống kê") { localUsage.show() })
+            addView(action("Quyền và lịch sử thống kê") { openStatsSettings() })
         })
         metricRow(body,"Sử dụng hôm nay" to statValue(data?.appMillis),"Wi-Fi" to traffic(data?.wifi))
         metricRow(body,"Di động" to traffic(data?.mobile),"Cảnh báo hôm nay" to (data?.warnings?.toString() ?: "—"))
@@ -124,7 +133,7 @@ class MainActivity : Activity() {
                     addView(rule())
                 }
             }
-            addView(action("Đặt giới hạn / Lưu tổng hợp") { localUsage.show() })
+            addView(action("Đặt giới hạn / Lưu tổng hợp") { openStatsSettings() })
         })
         body.addView(section("7 ngày gần nhất").apply {
             val series=localUsage.sevenDays()
@@ -150,9 +159,14 @@ class MainActivity : Activity() {
         lanReminder = LanReminder(this)
         render()
     }
+    override fun onResume() {
+        super.onResume()
+        if (::root.isInitialized) render()
+    }
     override fun onStop() {
         if (::lanReminder.isInitialized) lanReminder.close()
         if (::localUsage.isInitialized) localUsage.hide()
+        ++statsGeneration
         statistics=null; reading=false; statsStatus="Chưa đọc thống kê"
         super.onStop()
     }
@@ -195,7 +209,7 @@ class MainActivity : Activity() {
                 setTextColor(if(page==index) accent else muted)
                 if(page==index) background=surface(color("#E1EAFC","#293F62"))
                 setPadding(dp(2),dp(11),dp(2),dp(11)); isFocusable=true
-                setOnClickListener { page=index; render() }
+                setOnClickListener { if(page!=index) { ++statsGeneration; reading=false; statistics=null; statsStatus="Chưa đọc thống kê"; page=index; render() } }
             }
             nav.addView(view,LinearLayout.LayoutParams(0,-2,1f).apply { rightMargin=dp(3) })
         }
@@ -225,7 +239,7 @@ class MainActivity : Activity() {
                     row(this,"Thông báo","Nhắc nghỉ ngơi",if(notificationPermission()) "Đã cấp" else "Chưa cấp")
                     row(this,"Thống kê sử dụng","Chỉ đọc khi đồng ý",if(localUsage.canRead()) "Đã cấp" else "Chưa cấp")
                     row(this,"Mạng nội bộ","Wi-Fi trực tiếp",if(wifi()) "Sẵn sàng" else "Chưa sẵn sàng")
-                    addView(action("Cài đặt quyền thống kê") { localUsage.show() })
+                    addView(action("Cài đặt quyền thống kê") { openStatsSettings() })
                 })
                 val mem=ActivityManager.MemoryInfo()
                 getSystemService(ActivityManager::class.java).getMemoryInfo(mem)
@@ -252,7 +266,7 @@ class MainActivity : Activity() {
                     row(this,"Thu thập thống kê","Có thể thu hồi bất cứ lúc nào",if(localUsage.canRead()) "Đã cấp" else "Chưa cấp")
                     row(this,"Lưu lịch sử","Xóa dữ liệu quá hạn",prefs.getInt("usage_retention_days",30).toString()+" ngày")
                     row(this,"Đồng bộ","Không truyền lịch sử","Cục bộ")
-                    addView(action("Quản lý thống kê, giới hạn và xóa lịch sử") { localUsage.show() })
+                    addView(action("Quản lý thống kê, giới hạn và xóa lịch sử") { openStatsSettings() })
                 })
                 body.addView(section("An toàn & giao diện").apply {
                     row(this,"Mất mạng","Không khóa hệ điều hành","An toàn")

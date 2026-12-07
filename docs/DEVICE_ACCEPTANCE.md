@@ -1,6 +1,6 @@
 # Family Control — kiểm thử thiết bị thật
 
-Chỉ sử dụng thiết bị thuộc quyền quản lý của gia đình và có sự biết rõ. Tải cặp artifact ứng viên từ cùng một workflow run; đối chiếu SHA-256 trong mỗi gói. EXE không có chữ ký Authenticode; APK không debug, được ký bằng khóa chủ dự án. Kiểm tra đúng tên phiên bản 1.0.0-rc.2. Không gửi mật khẩu, mã phiên, chứng chỉ thiết bị hay thông tin hoạt động cá nhân lên GitHub.
+Chỉ sử dụng thiết bị thuộc quyền quản lý của gia đình và có sự biết rõ. Tải cặp artifact ứng viên từ cùng một workflow run; đối chiếu SHA-256 trong mỗi gói. EXE không có chữ ký Authenticode; APK không debug, được ký bằng khóa chủ dự án. Kiểm tra đúng tên phiên bản 1.0.0-rc.3. Không gửi mật khẩu, mã phiên, chứng chỉ thiết bị hay thông tin hoạt động cá nhân lên GitHub.
 
 1. Windows 10/11 x64: mở EXE, kiểm tra bố cục và tiếng Việt, đổi sáng/tối/tự động, lưu và mở lại. Chọn thiết bị sau lần xác thực, đổi biệt danh, quên thiết bị.
 2. Android 10+ (ít nhất Android 10 và một phiên bản Android mới nếu có): cài APK, mở app, kiểm tra model, RAM, pin, UUID, đổi tên và chủ đề sáng/tối. Đóng/mở lại, xác nhận dữ liệu cục bộ.

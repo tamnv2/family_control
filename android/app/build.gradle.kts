@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.tamnv2.familycontrol"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10001
-        versionName = "1.0.0-rc.2"
+        versionCode = 10002
+        versionName = "1.0.0-rc.3"
     }
     buildTypes {
         debug { applicationIdSuffix = ".dev"; versionNameSuffix = "-debug" }

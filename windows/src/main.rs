@@ -20,6 +20,9 @@ impl Default for Preferences {
 }
 struct FamilyApp {
     page: usize,
+    applied_theme: Option<(String,bool)>,
+    #[cfg(feature="ui-capture")]
+    capture: Option<(PathBuf,u32)>,
     tab: usize,
     show_connection: bool,
     rename_open: bool,
@@ -52,7 +55,21 @@ impl FamilyApp {
             .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         config.devices.retain(|d| d.fingerprint.len() == 64 && d.fingerprint.bytes().all(|b| b.is_ascii_hexdigit()));
         config.devices.truncate(100);
-        Self { page: 0, tab: 0, show_connection: false, rename_open: false, rename_value: String::new(), config, file, notice: String::new(), address: String::new(),
+        #[cfg(feature="ui-capture")]
+        let (capture,tab) = {
+            if let Some(path)=std::env::var_os("FC_TEST_SCREENSHOT") {
+                config=Preferences::default();
+                config.theme=if std::env::var("FC_TEST_THEME").as_deref()==Ok("dark") {"dark".into()} else {"light".into()};
+                let tab=std::env::var("FC_TEST_TAB").ok().and_then(|v|v.parse::<usize>().ok()).unwrap_or(0).min(5);
+                (Some((PathBuf::from(path),0)),tab)
+            } else { (None,0) }
+        };
+        #[cfg(not(feature="ui-capture"))]
+        let tab=0;
+        Self { page: 0, applied_theme: None,
+            #[cfg(feature="ui-capture")]
+            capture,
+            tab, show_connection: false, rename_open: false, rename_value: String::new(), config, file, notice: String::new(), address: String::new(),
             fingerprint: String::new(), code: String::new(), alias: String::new(), minutes: 30,
             hour: 20, minute: 30, result: String::new(), pending: None }
     }
@@ -117,7 +134,7 @@ impl FamilyApp {
         self.config.devices.iter().any(|d| d.fingerprint == self.fingerprint)
     }
     fn dashboard(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.small("Thiết bị / Chi tiết");
                 ui.label(egui::RichText::new(if self.alias.is_empty() { "Thiết bị gia đình" } else { &self.alias }).size(24.0).strong());
@@ -126,7 +143,7 @@ impl FamilyApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add_enabled(self.pending.is_none(), egui::Button::new(egui::RichText::new("Nhắc nghỉ").strong()).fill(accent(ui))).clicked() { self.show_connection = true; }
                 if ui.add_enabled(self.selected(), egui::Button::new("Đổi tên")).clicked() { self.rename_value = self.alias.clone(); self.rename_open = true; }
-                if ui.button("Thiết bị").clicked() { self.tab = 5; }
+                if ui.button("Danh sách thiết bị").clicked() { self.tab = 5; }
             });
         });
         ui.add_space(12.0);
@@ -166,7 +183,7 @@ impl FamilyApp {
                 ui.add_space(10.0);
                 card(ui, |ui| { section(ui,"Kết nối hiện tại"); pair(ui,"IP nội bộ","Chỉ hiện trong phiên"); pair(ui,"Chất lượng Wi-Fi","—"); pair(ui,"Phạm vi dữ liệu","Tổng cục bộ trên Android"); pair(ui,"Trạng thái","Không đồng bộ từ xa"); });
             }
-            4 => { chart_empty(ui,"7 ngày gần nhất"); ui.add_space(10.0); card(ui, |ui| { section(ui,"Dữ liệu theo ngày"); ui.horizontal(|ui| { for t in ["Ngày","Sử dụng","Wi-Fi","Di động","Trạng thái"] { ui.add_sized([ui.available_width()/5.0,24.0],egui::Label::new(t)); } }); ui.separator(); empty(ui,"Lịch sử được lưu trên Android.",70.0); }); }
+            4 => { chart_empty(ui,"7 ngày gần nhất"); ui.add_space(10.0); card(ui, |ui| { section(ui,"Dữ liệu theo ngày"); ui.columns(5,|cols| { for (c,t) in cols.iter_mut().zip(["Ngày","Sử dụng","Wi-Fi","Di động","Trạng thái"]) { c.strong(t); } }); ui.separator(); empty(ui,"Lịch sử được lưu trên Android.",70.0); }); }
             _ => {
                 ui.columns(2, |cols| {
                     card(&mut cols[0], |ui| { section(ui,"Thống kê & lưu trữ"); pair(ui,"Lưu lịch sử","Cài trên APK"); pair(ui,"Thu thập thống kê","Cần đồng ý"); pair(ui,"Đồng bộ","Không sử dụng"); });
@@ -195,7 +212,7 @@ impl FamilyApp {
                 ui.small(&device.fingerprint);
                 ui.horizontal(|ui| {
                     if ui.add_enabled(self.pending.is_none(), egui::Button::new("Chọn")).clicked() { choose = Some(i); }
-                    if ui.button("Quên thiết bị").clicked() { delete = Some(i); }
+                    if ui.add_enabled(self.pending.is_none(),egui::Button::new("Quên thiết bị")).clicked() { delete = Some(i); }
                 });
             });
         }
@@ -203,9 +220,14 @@ impl FamilyApp {
             let d = &self.config.devices[i];
             self.alias = d.alias.clone();
             self.fingerprint = d.fingerprint.clone();
-            self.address.clear(); self.code.clear(); self.result.clear();
+            self.address.clear(); self.code.clear(); self.result.clear(); self.tab=0;
         }
-        if let Some(i) = delete { self.config.devices.remove(i); changed = true; }
+        if let Some(i) = delete {
+            if self.config.devices[i].fingerprint==self.fingerprint {
+                self.fingerprint.clear(); self.alias.clear(); self.code.clear(); self.address.clear(); self.result.clear(); self.rename_open=false;
+            }
+            self.config.devices.remove(i); changed = true;
+        }
         if changed { self.save(); }
     }
 }
@@ -231,12 +253,25 @@ impl eframe::App for FamilyApp {
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
             }
         }
+        #[cfg(feature="ui-capture")]
+        if let Some((path, frames))=&mut self.capture {
+            if let Some(image)=ctx.input(|i|i.events.iter().find_map(|e|match e { egui::Event::Screenshot {image,..}=>Some(image.clone()),_=>None })) {
+                let bytes:Vec<u8>=image.pixels.iter().flat_map(|p|p.to_array()).collect();
+                if let Err(e)=image::save_buffer(path,&bytes,image.size[0] as u32,image.size[1] as u32,image::ColorType::Rgba8) { panic!("capture failed: {e}"); }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            *frames+=1;
+            if *frames==5 { ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot); }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         ctx.set_theme(match self.config.theme.as_str() {
             "light" => egui::ThemePreference::Light,
             "dark" => egui::ThemePreference::Dark,
             _ => egui::ThemePreference::System,
         });
-        apply_palette(ctx);
+        let palette=(self.config.theme.clone(),ctx.style().visuals.dark_mode);
+        if self.applied_theme.as_ref()!=Some(&palette) { apply_palette(ctx); self.applied_theme=Some(palette); }
         /*egui::TopBottomPanel::top("header").show(ctx, |ui| {
             ui.add_space(10.0);
             ui.horizontal(|ui| { ui.heading("Family Control"); ui.separator(); ui.label("Quản lý thời gian · LAN nội bộ"); });
@@ -244,7 +279,7 @@ impl eframe::App for FamilyApp {
         });
         */
         egui::TopBottomPanel::bottom("footer").show(ctx, |ui| {
-            ui.horizontal(|ui| { ui.small("Phát triển hệ thống bởi tamnv2"); ui.separator(); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.small("Family Control · 1.0.0-rc.2"); }); });
+            ui.horizontal(|ui| { ui.small("Phát triển hệ thống bởi tamnv2"); ui.separator(); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.small("Family Control · 1.0.0-rc.3"); }); });
         });
         egui::SidePanel::left("navigation").exact_width(175.0).show(ctx, |ui| {
             ui.add_space(16.0);

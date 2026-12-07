@@ -122,7 +122,7 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
         ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), activity.packageName) == AppOpsManager.MODE_ALLOWED
     } catch (_: Exception) { false }
 
-    fun show() {
+    fun show(onDismiss:()->Unit = {}) {
         if (closed || dialog?.isShowing == true) return
         latest = null
         purge()
@@ -250,7 +250,7 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
         val scroll = ScrollView(activity).apply { addView(body) }
         dialog = AlertDialog.Builder(activity).setTitle("Thống kê cục bộ")
             .setView(scroll).setPositiveButton("Đóng", null).create().also {
-                it.setOnDismissListener { generation++; latest = null; dialog = null }
+                it.setOnDismissListener { generation++; latest = null; dialog = null; onDismiss() }
                 it.show()
             }
     }

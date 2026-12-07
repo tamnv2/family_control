@@ -1,0 +1,109 @@
+name: Native UI smoke and screenshots
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ui-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --manifest-path windows/Cargo.toml --features ui-capture
+      - name: Capture real rendered UI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force screenshots | Out-Null
+          foreach($theme in @("light","dark")) {
+            foreach($tab in @(0,1,2,3,4,5)) {
+              $env:FC_TEST_THEME=$theme
+              $env:FC_TEST_TAB="$tab"
+              $env:FC_TEST_SCREENSHOT=Join-Path (Resolve-Path screenshots) "$theme-$tab.png"
+              $p=Start-Process -FilePath windows/target/debug/FamilyControl.exe -PassThru
+              if(-not $p.WaitForExit(25000)) { $p.Kill(); throw "Capture timed out" }
+              if($p.ExitCode -ne 0 -or -not (Test-Path $env:FC_TEST_SCREENSHOT)) { throw "Screenshot missing" }
+              if((Get-Item $env:FC_TEST_SCREENSHOT).Length -lt 1000) { throw "Invalid image" }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-windows-screenshots
+          path: screenshots/
+          if-no-files-found: warn
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install SDK and emulator image
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name fc-ui --package "system-images;android-35;google_apis;x86_64"
+      - name: Build debug-only UI test APK
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+      - name: Run UI smoke on emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd fc-ui -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data > /tmp/fc-emulator.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 180 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb shell input keyevent 82
+          adb shell wm size 720x1280
+          adb shell wm density 240
+          adb install android/app/build/outputs/apk/debug/app-debug.apk
+          pkg=io.github.tamnv2.familycontrol.dev
+          for theme in light dark; do
+            if [ "$theme" = light ]; then adb shell cmd uimode night no; else adb shell cmd uimode night yes; fi
+            adb shell am force-stop "$pkg"
+            adb shell am start -W -n "$pkg/io.github.tamnv2.familycontrol.MainActivity"
+            sleep 2
+            for tab in 0 1 2 3; do
+              adb shell uiautomator dump /sdcard/fc-ui.xml >/dev/null
+              adb pull /sdcard/fc-ui.xml /tmp/fc-ui.xml >/dev/null
+              case "$tab" in
+                0) label="Thiết bị"; expected="Quyền cần thiết";;
+                1) label="Thống kê"; expected="Đọc thống kê hôm nay";;
+                2) label="Quản lý"; expected="Xác thực phụ huynh";;
+                3) label="Thông tin"; expected="Thông tin phần mềm";;
+              esac
+              xy=$(python3 -c 'import re,sys,xml.etree.ElementTree as E; r=E.parse("/tmp/fc-ui.xml").getroot(); n=next(x for x in r.iter("node") if x.get("text")==sys.argv[1] and x.get("clickable")=="true"); a,b,c,d=map(int,re.findall(r"\d+",n.get("bounds"))); print((a+c)//2,(b+d)//2)' "$label")
+              adb shell input tap $xy
+              sleep 1
+              adb shell uiautomator dump /sdcard/fc-ui.xml >/dev/null
+              adb pull /sdcard/fc-ui.xml /tmp/fc-ui.xml >/dev/null
+              grep -Fq "$expected" /tmp/fc-ui.xml || { echo "Expected page content not visible: $expected"; exit 1; }
+              adb exec-out screencap -p > "screenshots/$theme-$tab.png"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-android-screenshots
+          path: screenshots/
+          if-no-files-found: warn

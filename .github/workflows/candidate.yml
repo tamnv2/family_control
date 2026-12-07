@@ -34,7 +34,7 @@ jobs:
           "Windows executable is unsigned (Authenticode). Candidate for physical testing only." | Set-Content -Encoding utf8 out/BUILD-NOTICE.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: FamilyControl-Windows-1.0.0-rc.2
+          name: FamilyControl-Windows-1.0.0-rc.3
           path: out/
           if-no-files-found: error
   android-build:
@@ -116,7 +116,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           input="input/app-release-unsigned.apk"
           "$tools/aapt" dump badging "$input" > "$work/badging"
-          grep -q "package: name='io.github.tamnv2.familycontrol' versionCode='10001' versionName='1.0.0-rc.2'" "$work/badging"
+          grep -q "package: name='io.github.tamnv2.familycontrol' versionCode='10002' versionName='1.0.0-rc.3'" "$work/badging"
           if grep -q '^application-debuggable' "$work/badging"; then exit 1; fi
           mkdir -p out
           "$tools/zipalign" -P 16 -f 4 "$input" "$work/aligned.apk"
@@ -130,6 +130,6 @@ jobs:
           echo "Non-debug APK, signed candidate for physical testing. Not a stable release." > out/BUILD-NOTICE.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: FamilyControl-Android-1.0.0-rc.2
+          name: FamilyControl-Android-1.0.0-rc.3
           path: out/
           if-no-files-found: error
