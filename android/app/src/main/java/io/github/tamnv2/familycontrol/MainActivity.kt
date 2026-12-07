@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("preview", Context.MODE_PRIVATE) }
     private var page = 0
     private lateinit var localUsage: LocalUsagePanel
+    private lateinit var parentSettings: ParentSettings
     private lateinit var root: LinearLayout
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private fun color(light: String, night: String) = Color.parseColor(if (dark) night else light)
@@ -56,6 +57,7 @@ class MainActivity : Activity() {
         page = savedInstanceState?.getInt("page") ?: 0
         if (!prefs.contains("id")) prefs.edit().putString("id", UUID.randomUUID().toString()).apply()
         localUsage = LocalUsagePanel(this, prefs)
+        parentSettings = ParentSettings(this, prefs)
         render()
     }
     override fun onDestroy() {
@@ -129,7 +131,13 @@ class MainActivity : Activity() {
                 val b = block()
                 b.addView(label("Quản lý", 20f, true))
                 b.addView(label("Chưa bật quản lý từ xa. Không có lớp phủ hoặc dịch vụ chạy nền."))
-                b.addView(label("PIN phụ huynh, lịch và đồng bộ chưa được tích hợp."))
+                b.addView(label("Cài đặt cục bộ được bảo vệ bằng PIN phụ huynh. Nhắc nghỉ ngơi bằng thông báo, không khóa hệ điều hành."))
+                b.addView(action("Cài đặt phụ huynh") { parentSettings.open() })
+                b.addView(action("Hủy nhắc nghỉ ngơi") {
+                    RestReminder.cancel(this)
+                    Toast.makeText(this, "Đã hủy nhắc nghỉ ngơi", Toast.LENGTH_SHORT).show()
+                })
+                b.addView(label("Ghép nối, lịch tự động từ EXE và đồng bộ LAN chưa được tích hợp."))
                 body.addView(b)
             }
             else -> {
