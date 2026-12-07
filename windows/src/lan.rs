@@ -32,19 +32,34 @@ impl ServerCertVerifier for PinnedCertificate {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum Reminder { Countdown(u16), Daily(u8,u8) }
+impl Reminder {
+    fn wire(self, code: &str) -> Result<String,String> {
+        match self {
+            Self::Countdown(m) if (1..=120).contains(&m) => Ok(format!("FC1 {code} {m}\n")),
+            Self::Daily(h,m) if h < 24 && m < 60 => Ok(format!("FC2 {code} D {h} {m}\n")),
+            _ => Err("Thời gian không hợp lệ".into()),
+        }
+    }
+}
 pub fn send_reminder(address: &str, fingerprint: &str, code: &str, minutes: u16) -> Result<(), String> {
+    send(address, fingerprint, code, Reminder::Countdown(minutes))
+}
+pub fn send(address: &str, fingerprint: &str, code: &str, reminder: Reminder) -> Result<(), String> {
     let address: SocketAddr = address.trim().parse().map_err(|_| "Nhập địa chỉ IPv4:port trên APK")?;
     let ip = match address.ip() {
         std::net::IpAddr::V4(ip) if ip.is_private() && ip != Ipv4Addr::UNSPECIFIED => ip,
         _ => return Err("Chỉ chấp nhận địa chỉ IPv4 riêng trong LAN".into()),
     };
-    if address.port() == 0 || !(1..=120).contains(&minutes) { return Err("Tham số không hợp lệ".into()); }
+    if address.port() == 0 { return Err("Tham số không hợp lệ".into()); }
     let pin: [u8;32] = hex::decode(fingerprint.trim()).map_err(|_| "Mã xác thực chứng chỉ không hợp lệ")?
         .try_into().map_err(|_| "Mã xác thực phải có 64 ký tự hex")?;
     let code = code.trim();
     if code.len() != 32 || !code.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("Mã phiên phải có 32 ký tự hex".into());
     }
+    let request = reminder.wire(code)?;
     let provider = rustls::crypto::ring::default_provider();
     let algorithms = provider.signature_verification_algorithms;
     let cfg = ClientConfig::builder_with_provider(Arc::new(provider))
@@ -58,7 +73,7 @@ pub fn send_reminder(address: &str, fingerprint: &str, code: &str, minutes: u16)
     socket.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| "Lỗi socket")?;
     let mut stream = StreamOwned::new(conn, socket);
     // Rustls completes and authenticates TLS before transmitting application bytes.
-    write!(stream, "FC1 {} {}\n", code, minutes).map_err(|_| "Kết nối TLS hoặc mã chứng chỉ không hợp lệ")?;
+    stream.write_all(request.as_bytes()).map_err(|_| "Kết nối TLS hoặc mã chứng chỉ không hợp lệ")?;
     stream.flush().map_err(|_| "Không gửi được lệnh")?;
     let mut response = Vec::new();
     let mut terminated = false;
@@ -81,6 +96,12 @@ mod tests {
         for address in ["8.8.8.8:443", "127.0.0.1:1234", "[::1]:1234", "192.168.1.2:0", "bad"] {
             assert!(send_reminder(address, &pin, &code, 15).is_err());
         }
+    }
+    #[test]
+    fn daily_wire_format_and_bounds() {
+        assert_eq!(Reminder::Daily(20,30).wire("token").unwrap(), "FC2 token D 20 30\n");
+        assert!(Reminder::Daily(24,0).wire("token").is_err());
+        assert!(Reminder::Daily(0,60).wire("token").is_err());
     }
     #[test]
     fn rejects_malformed_pin_token_and_duration() {

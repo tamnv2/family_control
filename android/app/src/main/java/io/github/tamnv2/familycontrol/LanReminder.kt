@@ -39,6 +39,10 @@ class LanReminder(private val activity: Activity) {
             if (stopped.get() || SystemClock.elapsedRealtime() >= deadline) return false
             return RestReminder.schedule(context, minutes)
         }
+        @Synchronized fun dailyIfActive(context: Context, hour: Int, minute: Int, deadline: Long): Boolean {
+            if (stopped.get() || SystemClock.elapsedRealtime() >= deadline) return false
+            return DailyRestReminder.schedule(context, hour, minute)
+        }
         @Synchronized fun close() {
             stopped.set(true)
             try { peer?.close() } catch (_: Exception) {}
@@ -51,7 +55,7 @@ class LanReminder(private val activity: Activity) {
         dialog?.dismiss()
         dialog = null
     }
-    fun open() {
+    fun open(daily: Boolean = false) {
         if (dialog?.isShowing == true) return
         val notifications = activity.getSystemService(NotificationManager::class.java)
         if (!notifications.areNotificationsEnabled()) {
@@ -61,12 +65,12 @@ class LanReminder(private val activity: Activity) {
         }
         val text = TextView(activity).apply {
             setPadding(30, 24, 30, 24)
-            this.text = "Đang mở phiên. Chỉ nhận một yêu cầu nhắc nghỉ ngơi, tự đóng sau 120 giây."
+            this.text = if (daily) "Đang mở phiên nhận một lịch nhắc hằng ngày; tự đóng sau 120 giây." else "Đang mở phiên nhận một nhắc nghỉ ngơi; tự đóng sau 120 giây."
             setTextIsSelectable(true)
         }
         val s = Session()
         session = s
-        dialog = AlertDialog.Builder(activity).setTitle("Nhận nhắc nghỉ ngơi qua LAN")
+        dialog = AlertDialog.Builder(activity).setTitle(if (daily) "Nhận lịch hằng ngày qua LAN" else "Nhận nhắc một lần qua LAN")
             .setView(text).setNegativeButton("Dừng phiên", null).create().also {
                 it.setOnDismissListener { s.close(); if (session === s) { session = null; dialog = null } }
                 it.show()
@@ -127,7 +131,7 @@ class LanReminder(private val activity: Activity) {
                 server.enabledProtocols = server.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
                 server.bind(InetSocketAddress(address, 0))
                 server.soTimeout = 1000
-                show("Địa chỉ: ${address.hostAddress}:${server.localPort}\n\nMã chứng chỉ:\n$fingerprint\n\nMã phiên:\n$code\n\nChỉ nhập trên EXE của phụ huynh. Phiên hết hạn sau 120 giây. Đóng cửa sổ để dừng.")
+                show("Địa chỉ: ${address.hostAddress}:${server.localPort}\n\nMã chứng chỉ:\n$fingerprint\n\nMã phiên:\n$code\n\nChỉ nhập trên EXE của phụ huynh. Phiên hết hạn sau 120 giây. Đóng cửa sổ để dừng. Lịch nhận được có thể hủy trong ứng dụng.")
                 var attempts = 0
                 while (!s.stopped.get() && sameWifi() && SystemClock.elapsedRealtime() < deadline && attempts < 6) {
                     val peer = try { server.accept() as SSLSocket } catch (_: java.net.SocketTimeoutException) { continue }
@@ -151,13 +155,24 @@ class LanReminder(private val activity: Activity) {
                         }
                         if (!complete || s.stopped.get() || !sameWifi() || SystemClock.elapsedRealtime() >= deadline) continue
                         val parts = bytes.toByteArray().toString(Charsets.US_ASCII).split(" ")
-                        if (parts.size != 3 || parts[0] != "FC1" || !MessageDigest.isEqual(parts[1].toByteArray(), code.toByteArray())) continue
-                        val minutes = parts[2].toIntOrNull() ?: continue
-                        if (minutes !in 1..120) continue
-                        val ok = notifications.areNotificationsEnabled() && s.scheduleIfActive(activity.applicationContext, minutes, deadline)
+                        if (parts.size < 3 || !MessageDigest.isEqual(parts[1].toByteArray(), code.toByteArray())) continue
+                        val ok: Boolean
+                        val summary: String
+                        if (daily && parts.size == 5 && parts[0] == "FC2" && parts[2] == "D") {
+                            val hour = parts[3].toIntOrNull() ?: continue
+                            val minute = parts[4].toIntOrNull() ?: continue
+                            if (hour !in 0..23 || minute !in 0..59) continue
+                            summary = String.format(java.util.Locale.ROOT, "lịch hằng ngày %02d:%02d", hour, minute)
+                            ok = notifications.areNotificationsEnabled() && s.dailyIfActive(activity.applicationContext, hour, minute, deadline)
+                        } else if (!daily && parts.size == 3 && parts[0] == "FC1") {
+                            val minutes = parts[2].toIntOrNull() ?: continue
+                            if (minutes !in 1..120) continue
+                            summary = "nhắc nghỉ ngơi sau $minutes phút"
+                            ok = notifications.areNotificationsEnabled() && s.scheduleIfActive(activity.applicationContext, minutes, deadline)
+                        } else continue
                         peer.outputStream.write(if (ok) "OK\n".toByteArray() else "ERR\n".toByteArray())
                         peer.outputStream.flush()
-                        show(if (ok) "Đã nhận và đặt nhắc nghỉ ngơi sau $minutes phút. Phiên đã đóng." else "Không đặt được nhắc. Phiên đã đóng.")
+                        show(if (ok) "Đã nhận và đặt $summary. Phiên đã đóng." else "Không đặt được nhắc. Phiên đã đóng.")
                         return@Thread
                     } catch (_: Exception) {
                         // No secret or request contents are logged.

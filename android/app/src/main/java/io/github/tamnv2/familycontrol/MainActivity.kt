@@ -149,8 +149,9 @@ class MainActivity : Activity() {
                     DailyRestReminder.cancel(this)
                     render()
                 })
-                b.addView(action("Mở phiên nhận nhắc qua LAN") { lanReminder.open() })
-                b.addView(label("Phiên LAN chỉ hoạt động khi màn hình này mở; tự đóng sau một yêu cầu hoặc 120 giây."))
+                b.addView(action("Mở phiên nhận nhắc một lần qua LAN") { openLan(false) })
+                b.addView(action("Mở phiên nhận lịch hằng ngày qua LAN") { openLan(true) })
+                b.addView(label("Chọn đúng loại nhắc muốn nhận. Phiên LAN chỉ mở tại đây, tự đóng sau một yêu cầu hoặc 120 giây."))
                 body.addView(b)
             }
             else -> {
@@ -177,6 +178,14 @@ class MainActivity : Activity() {
         root.addView(nav)
         setContentView(root)
         root.requestApplyInsets()
+    }
+    private fun openLan(daily: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 93)
+            Toast.makeText(this, "Cấp quyền thông báo, sau đó mở lại phiên.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lanReminder.open(daily)
     }
     private fun rename() {
         val input = EditText(this).apply { setSingleLine(true); setText(prefs.getString("alias", Build.MODEL)); filters = arrayOf(android.text.InputFilter.LengthFilter(60)) }
