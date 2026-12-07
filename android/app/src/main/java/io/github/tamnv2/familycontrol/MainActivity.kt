@@ -143,6 +143,11 @@ class MainActivity : Activity() {
                     RestReminder.cancel(this)
                     Toast.makeText(this, "Đã hủy nhắc nghỉ ngơi", Toast.LENGTH_SHORT).show()
                 })
+                b.addView(label(DailyRestReminder.description(this)))
+                b.addView(action("Hủy lịch nhắc hằng ngày") {
+                    DailyRestReminder.cancel(this)
+                    render()
+                })
                 b.addView(action("Mở phiên nhận nhắc qua LAN") { lanReminder.open() })
                 b.addView(label("Phiên LAN chỉ hoạt động khi màn hình này mở; tự đóng sau một yêu cầu hoặc 120 giây."))
                 body.addView(b)

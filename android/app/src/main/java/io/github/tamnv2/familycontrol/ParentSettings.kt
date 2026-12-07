@@ -95,13 +95,26 @@ class ParentSettings(private val activity: Activity, private val prefs: SharedPr
     }
     private fun options() {
         AlertDialog.Builder(activity).setTitle("Cài đặt phụ huynh")
-            .setItems(arrayOf("Đặt nhắc nghỉ ngơi", "Đổi PIN", "Hủy nhắc nghỉ ngơi")) { _, index ->
+            .setItems(arrayOf("Đặt nhắc nghỉ ngơi", "Đổi PIN", "Hủy nhắc nghỉ ngơi", "Đặt lịch nhắc hằng ngày", "Hủy lịch nhắc hằng ngày")) { _, index ->
                 when (index) {
                     0 -> reminder()
                     1 -> createPin { toast("Đã đổi PIN") }
                     2 -> { RestReminder.cancel(activity); toast("Đã hủy") }
+                    3 -> dailyReminder()
+                    4 -> { DailyRestReminder.cancel(activity); toast("Đã hủy lịch hằng ngày") }
                 }
             }.setNegativeButton("Đóng", null).show()
+    }
+    private fun dailyReminder() {
+        if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 92)
+            toast("Cấp quyền thông báo, sau đó mở lại mục này.")
+            return
+        }
+        android.app.TimePickerDialog(activity, { _, hour, minute ->
+            if (DailyRestReminder.schedule(activity, hour, minute)) toast("Đã đặt lịch nhắc hằng ngày.")
+            else toast("Không đặt được lịch; kiểm tra quyền thông báo.")
+        }, 20, 30, true).show()
     }
     private fun reminder() {
         if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

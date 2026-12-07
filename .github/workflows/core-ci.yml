@@ -22,5 +22,5 @@ jobs:
           java-version: '17'
       - name: Compile and test Kotlin core
         run: |
-          kotlinc android/core/src/Recovery.kt android/core/test/RecoveryTest.kt -include-runtime -d /tmp/recovery-tests.jar
+          kotlinc android/core/src/*.kt android/core/test/RecoveryTest.kt -include-runtime -d /tmp/recovery-tests.jar
           java -jar /tmp/recovery-tests.jar
