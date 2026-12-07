@@ -9,7 +9,7 @@ path = "src/lib.rs"
 
 [features]
 default = []
-desktop = ["dep:eframe", "dep:serde", "dep:serde_json"]
+desktop = ["dep:eframe", "dep:serde", "dep:serde_json", "dep:rustls", "dep:sha2", "dep:hex"]
 
 [[bin]]
 name = "FamilyControl"
@@ -20,3 +20,7 @@ required-features = ["desktop"]
 eframe = { version = "=0.29.1", optional = true, default-features = false, features = ["default_fonts", "glow"] }
 serde = { version = "=1.0.217", optional = true, features = ["derive"] }
 serde_json = { version = "=1.0.138", optional = true }
+
+rustls = { version = "=0.23.35", optional = true, default-features = false, features = ["std", "ring", "tls12"] }
+sha2 = { version = "=0.10.9", optional = true }
+hex = { version = "=0.4.3", optional = true }

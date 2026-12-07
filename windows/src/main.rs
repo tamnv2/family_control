@@ -1,7 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use eframe::egui;
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::mpsc};
+mod lan;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -20,6 +21,12 @@ struct FamilyApp {
     config: Preferences,
     file: Option<PathBuf>,
     notice: String,
+    lan_address: String,
+    lan_pin: String,
+    lan_code: String,
+    lan_minutes: u16,
+    lan_result: String,
+    lan_pending: Option<mpsc::Receiver<Result<(), String>>>,
 }
 impl FamilyApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -34,7 +41,7 @@ impl FamilyApp {
         }
         let file = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("FamilyControl").join("preview-settings.json"));
         let config = file.as_ref().and_then(|f| fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { page: 0, config, file, notice: String::new() }
+        Self { page: 0, config, file, notice: String::new(), lan_address: String::new(), lan_pin: String::new(), lan_code: String::new(), lan_minutes: 15, lan_result: String::new(), lan_pending: None }
     }
     fn save(&mut self) {
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
@@ -52,6 +59,13 @@ impl FamilyApp {
 }
 impl eframe::App for FamilyApp {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if let Some(rx) = &self.lan_pending {
+            match rx.try_recv() {
+                Ok(result) => { self.lan_result = result.map(|_| "APK đã xác nhận đặt nhắc nghỉ ngơi.".to_string()).unwrap_or_else(|e| e); self.lan_pending = None; },
+                Err(mpsc::TryRecvError::Disconnected) => { self.lan_result = "Phiên đã kết thúc.".into(); self.lan_pending = None; },
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
+            }
+        }
         let preference = match self.config.theme.as_str() {
             "light" => egui::ThemePreference::Light,
             "dark" => egui::ThemePreference::Dark,
@@ -63,7 +77,7 @@ impl eframe::App for FamilyApp {
             ui.horizontal(|ui| {
                 ui.heading("Family Control");
                 ui.separator();
-                ui.label("Bản phát triển · chưa kết nối thiết bị");
+                ui.label("Family Control · phiên LAN có xác nhận");
             });
             ui.add_space(10.0);
         });
@@ -89,8 +103,24 @@ impl eframe::App for FamilyApp {
                     ui.add_space(16.0);
                     ui.group(|ui| {
                         ui.strong("Kết nối Wi-Fi / LAN");
-                        ui.label("Transport xác thực chưa được tích hợp. Không gửi lệnh hoặc thu thập dữ liệu.");
-                        ui.add_enabled(false, egui::Button::new("Tìm thiết bị"));
+                        ui.label("Trên APK, mở phiên nhận nhắc nghỉ ngơi qua LAN. Nhập đúng các thông tin hiển thị trên màn hình Android.");
+                        ui.label("Phiên chỉ có hiệu lực 120 giây, không lưu mã hoặc đọc dữ liệu thiết bị.");
+                        ui.label("IPv4:port"); ui.text_edit_singleline(&mut self.lan_address);
+                        ui.label("Mã xác thực chứng chỉ (64 ký tự)"); ui.text_edit_singleline(&mut self.lan_pin);
+                        ui.label("Mã phiên (32 ký tự)"); ui.add(egui::TextEdit::singleline(&mut self.lan_code).password(true));
+                        ui.add(egui::Slider::new(&mut self.lan_minutes, 1..=120).text("Nhắc sau (phút)"));
+                        if ui.add_enabled(self.lan_pending.is_none(), egui::Button::new("Gửi nhắc nghỉ ngơi")).clicked() {
+                            let address = self.lan_address.clone();
+                            let pin = self.lan_pin.clone();
+                            let code = std::mem::take(&mut self.lan_code);
+                            let minutes = self.lan_minutes;
+                            let (tx, rx) = mpsc::channel();
+                            self.lan_pending = Some(rx);
+                            self.lan_result = "Đang gửi yêu cầu...".into();
+                            let repaint = ctx.clone();
+                            std::thread::spawn(move || { let _ = tx.send(lan::send_reminder(&address, &pin, &code, minutes)); repaint.request_repaint(); });
+                        }
+                        ui.label(&self.lan_result);
                     });
                 }
                 1 => {
@@ -122,7 +152,7 @@ impl eframe::App for FamilyApp {
                 _ => {
                     ui.heading("Thông tin phần mềm");
                     ui.label("Family Control hỗ trợ phụ huynh quản lý thời gian sử dụng thiết bị gia đình.");
-                    ui.label("Bản phát triển hiện tại chưa có kết nối điều khiển hoặc truyền dữ liệu.");
+                    ui.label("Phiên LAN chỉ gửi yêu cầu nhắc nghỉ ngơi do người dùng mở tại APK. Không đọc dữ liệu từ xa.");
                     ui.label("Không ngụy trang, không chống gỡ cài đặt, không gửi dữ liệu lên máy chủ ngoài.");
                     ui.hyperlink_to("Mã nguồn GitHub", "https://github.com/tamnv2/family_control");
                 }

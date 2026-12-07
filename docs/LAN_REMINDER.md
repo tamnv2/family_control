@@ -1,0 +1,5 @@
+# LAN reminder integration
+
+This integration permits one finite, user-visible reminder request from Windows to Android, after opening a 120-second foreground session on Android. Android uses an AndroidKeyStore EC certificate, TLS 1.2/1.3, private Wi-Fi IPv4 binding, same-subnet peer checks, and a random 128-bit single-use session secret. The controller verifies the complete certificate SHA-256 fingerprint copied directly from the Android screen and verifies TLS handshake signatures. No trust-on-first-use or accepting arbitrary certificates. No remote statistics, overlay, remote shell, discovery broadcast, background listener, or persistent trust. Closing the Android screen ends the session. No secrets are logged or persisted by the desktop.
+
+The APK may delay the local notification because the alarm is inexact. An ACK means the reminder was scheduled, not that the notification was delivered. Certificate identity, one-use secret, wrong PIN, timeout, Wi-Fi switching, lifecycle, notification permission, and actual delivery require physical end-to-end testing. This is not a full persistent pairing implementation and does not pass production release gates.

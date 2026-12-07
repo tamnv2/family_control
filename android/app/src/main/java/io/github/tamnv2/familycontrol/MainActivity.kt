@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private var page = 0
     private lateinit var localUsage: LocalUsagePanel
     private lateinit var parentSettings: ParentSettings
+    private lateinit var lanReminder: LanReminder
     private lateinit var root: LinearLayout
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private fun color(light: String, night: String) = Color.parseColor(if (dark) night else light)
@@ -58,7 +59,12 @@ class MainActivity : Activity() {
         if (!prefs.contains("id")) prefs.edit().putString("id", UUID.randomUUID().toString()).apply()
         localUsage = LocalUsagePanel(this, prefs)
         parentSettings = ParentSettings(this, prefs)
+        lanReminder = LanReminder(this)
         render()
+    }
+    override fun onStop() {
+        if (::lanReminder.isInitialized) lanReminder.close()
+        super.onStop()
     }
     override fun onDestroy() {
         if (::localUsage.isInitialized) localUsage.close()
@@ -137,7 +143,8 @@ class MainActivity : Activity() {
                     RestReminder.cancel(this)
                     Toast.makeText(this, "Đã hủy nhắc nghỉ ngơi", Toast.LENGTH_SHORT).show()
                 })
-                b.addView(label("Ghép nối, lịch tự động từ EXE và đồng bộ LAN chưa được tích hợp."))
+                b.addView(action("Mở phiên nhận nhắc qua LAN") { lanReminder.open() })
+                b.addView(label("Phiên LAN chỉ hoạt động khi màn hình này mở; tự đóng sau một yêu cầu hoặc 120 giây."))
                 body.addView(b)
             }
             else -> {
@@ -145,7 +152,7 @@ class MainActivity : Activity() {
                 b.addView(label("Thông tin phần mềm", 20f, true))
                 b.addView(label("Family Control hỗ trợ quản lý thời gian sử dụng thiết bị gia đình."))
                 b.addView(label("Phiên bản 1.0.0-dev. Đây là bản phát triển cục bộ, không phải bản chính thức."))
-                b.addView(label("Không truy cập mạng, không tự khởi động. Thống kê cục bộ chỉ đọc khi được cho phép và người dùng chủ động mở."))
+                b.addView(label("Chỉ mở phiên LAN có xác nhận tại chỗ. Không tự khởi động hoặc gửi thống kê qua mạng."))
                 b.addView(label("Phát triển hệ thống bởi tamnv2"))
                 body.addView(b)
             }
