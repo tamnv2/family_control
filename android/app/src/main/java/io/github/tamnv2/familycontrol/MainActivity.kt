@@ -20,11 +20,12 @@ import android.view.WindowInsets
 import android.widget.*
 import java.util.UUID
 
-/** Standalone local development build. No network permission, no background service,
- * no monitoring of other apps, and no system overlay. */
+/** Standalone local development build. No network permission, no background service, no system overlay.
+ * Local statistics are opt-in and user-triggered only. */
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("preview", Context.MODE_PRIVATE) }
     private var page = 0
+    private lateinit var localUsage: LocalUsagePanel
     private lateinit var root: LinearLayout
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private fun color(light: String, night: String) = Color.parseColor(if (dark) night else light)
@@ -54,7 +55,12 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         page = savedInstanceState?.getInt("page") ?: 0
         if (!prefs.contains("id")) prefs.edit().putString("id", UUID.randomUUID().toString()).apply()
+        localUsage = LocalUsagePanel(this, prefs)
         render()
+    }
+    override fun onDestroy() {
+        if (::localUsage.isInitialized) localUsage.close()
+        super.onDestroy()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("page", page); super.onSaveInstanceState(outState)
@@ -115,7 +121,8 @@ class MainActivity : Activity() {
                 body.addView(b)
                 val c = block()
                 c.addView(label("Ứng dụng & lưu lượng", 18f, true))
-                c.addView(label("Chưa tích hợp quyền thống kê và đồng bộ LAN. Không có dữ liệu."))
+                c.addView(label("Thống kê chỉ đọc tại thiết bị khi người dùng đồng ý và nhấn làm mới. Chưa đồng bộ LAN."))
+                c.addView(action("Mở thống kê sử dụng cục bộ") { localUsage.show() })
                 body.addView(c)
             }
             2 -> {
@@ -130,7 +137,7 @@ class MainActivity : Activity() {
                 b.addView(label("Thông tin phần mềm", 20f, true))
                 b.addView(label("Family Control hỗ trợ quản lý thời gian sử dụng thiết bị gia đình."))
                 b.addView(label("Phiên bản 1.0.0-dev. Đây là bản phát triển cục bộ, không phải bản chính thức."))
-                b.addView(label("Không truy cập mạng, không thu thập hoạt động ứng dụng khác, không tự khởi động."))
+                b.addView(label("Không truy cập mạng, không tự khởi động. Thống kê cục bộ chỉ đọc khi được cho phép và người dùng chủ động mở."))
                 b.addView(label("Phát triển hệ thống bởi tamnv2"))
                 body.addView(b)
             }
