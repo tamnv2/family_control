@@ -1,0 +1,8 @@
+[package]
+name = "family-control-core"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"

@@ -15,4 +15,7 @@
 ## Phát hành
 Chỉ phát hành khi tích hợp EXE/APK thực tế, kiểm thử thiết bị thật, xác thực LAN, fail-safe, quyền riêng tư, profiling và ký APK release đều đạt. Không dùng bản debug để gắn tag chính thức. Không đưa khóa ký hoặc dữ liệu gia đình lên repo.
 
+## Mã nguồn hiện tại
+Core kiểm thử độc lập: chính sách Windows, mã mở khẩn cấp Kotlin, giới hạn nhập và thời hạn hữu hạn. Chưa có transport, GUI native hoặc ứng dụng cài đặt hoàn chỉnh. CI chỉ kiểm tra core, không tạo release.
+
 Phát triển hệ thống bởi tamnv2.

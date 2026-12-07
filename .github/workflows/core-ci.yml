@@ -1,0 +1,26 @@
+name: Core CI (not release)
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  rust-core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --manifest-path windows/Cargo.toml
+  kotlin-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile and test Kotlin core
+        run: |
+          kotlinc android/core/src/Recovery.kt android/core/test/RecoveryTest.kt -include-runtime -d /tmp/recovery-tests.jar
+          java -jar /tmp/recovery-tests.jar

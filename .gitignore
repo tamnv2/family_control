@@ -1,0 +1,16 @@
+/target/
+/windows/target/
+.gradle/
+**/build/
+**/local.properties
+*.jks
+*.keystore
+*.pfx
+*.pem
+*.key
+*.db
+*.sqlite*
+*.log
+*.apk
+*.exe
+.env
