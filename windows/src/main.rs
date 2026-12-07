@@ -3,20 +3,26 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf, sync::mpsc};
 mod lan;
+mod paired;
+use std::time::{Instant,Duration};
+enum Job { Pair(paired::Found,Result<String,String>), Command(paired::Found,String,Result<(),String>) }
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Device {
     alias: String,
     fingerprint: String,
+    #[serde(default)]
+    credential: String,
 }
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 struct Preferences {
     theme: String,
     devices: Vec<Device>,
+    parent_pin: paired::ParentPin,
 }
 impl Default for Preferences {
-    fn default() -> Self { Self { theme: "system".into(), devices: vec![] } }
+    fn default() -> Self { Self { theme: "system".into(), devices: vec![], parent_pin: paired::ParentPin::default() } }
 }
 struct FamilyApp {
     page: usize,
@@ -38,7 +44,19 @@ struct FamilyApp {
     hour: u8,
     minute: u8,
     result: String,
-    pending: Option<mpsc::Receiver<(Result<(), String>, String, String)>>,
+    pending: Option<mpsc::Receiver<Job>>,
+    discovered: Vec<paired::Found>,
+    authenticated: Vec<String>,
+    scan_rx: Option<mpsc::Receiver<Result<(Vec<paired::Found>,Vec<String>),String>>>,
+    next_scan: Instant,
+    scan_notice: String,
+    pin_open: bool,
+    pin_target: Option<String>,
+    pin_value: String,
+    pin_confirm: String,
+    pin_error: String,
+    pin_failures: u8,
+    pin_until: Option<Instant>,
 }
 impl FamilyApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -66,12 +84,13 @@ impl FamilyApp {
         };
         #[cfg(not(feature="ui-capture"))]
         let tab=0;
+        let initial=config.devices.first().map(|d|(d.alias.clone(),d.fingerprint.clone())).unwrap_or_default();
         Self { page: 0, applied_theme: None,
             #[cfg(feature="ui-capture")]
             capture,
             tab, show_connection: false, rename_open: false, rename_value: String::new(), config, file, notice: String::new(), address: String::new(),
-            fingerprint: String::new(), code: String::new(), alias: String::new(), minutes: 30,
-            hour: 20, minute: 30, result: String::new(), pending: None }
+            fingerprint: initial.1, code: String::new(), alias: initial.0, minutes: 30,
+            hour: 20, minute: 30, result: String::new(), pending: None, discovered: vec![], authenticated: vec![], scan_rx:None, next_scan:Instant::now(), scan_notice:String::new(), pin_open:false,pin_target:None,pin_value:String::new(),pin_confirm:String::new(),pin_error:String::new(),pin_failures:0,pin_until:None }
     }
     fn save(&mut self) {
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
@@ -82,66 +101,103 @@ impl FamilyApp {
         })();
         self.notice = match result { Ok(()) => "Đã lưu trên máy tính.".into(), Err(e) => format!("Không lưu được: {e}") };
     }
-    fn connection(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, daily: bool) {
-        ui.group(|ui| {
-            ui.strong(if daily { "Đặt lịch hằng ngày trên Android" } else { "Gửi nhắc nghỉ ngơi một lần" });
-            ui.label(if daily {
-                "Trên APK, mở riêng phiên nhận lịch hằng ngày. Lịch chỉ được đặt sau khi xác thực; người dùng có thể hủy tại thiết bị."
-            } else {
-                "Trên APK, mở phiên nhận nhắc một lần. Phiên tự đóng sau 120 giây."
+    fn scan(&mut self,ctx:&egui::Context) {
+        if let Some(rx)=&self.scan_rx {
+            match rx.try_recv(){
+                Ok(Ok((found,auth)))=>{self.discovered=found;self.authenticated=auth;self.scan_notice.clear();self.scan_rx=None;},
+                Ok(Err(e))=>{self.discovered.clear();self.authenticated.clear();self.scan_notice=e;self.scan_rx=None;},
+                Err(mpsc::TryRecvError::Disconnected)=>{self.scan_rx=None;self.discovered.clear();self.authenticated.clear();},
+                Err(mpsc::TryRecvError::Empty)=>{}
+            }
+        }
+        if self.scan_rx.is_none()&&self.pending.is_none()&&Instant::now()>=self.next_scan {
+            self.next_scan=Instant::now()+Duration::from_secs(10);
+            let credentials=self.config.devices.clone();
+            let (tx,rx)=mpsc::channel();self.scan_rx=Some(rx);
+            let repaint=ctx.clone();
+            std::thread::spawn(move||{
+                let result=paired::discover().map(|found|{
+                    let mut auth=vec![];
+                    // Bound concurrent authenticated probes; no scan of arbitrary addresses.
+                    for batch in found.chunks(8) {
+                        std::thread::scope(|scope|{
+                            let mut handles=vec![];
+                            for f in batch {
+                                if let Some(d)=credentials.iter().find(|d|d.fingerprint==f.pin&&!d.credential.is_empty()){
+                                    handles.push((f.pin.clone(),scope.spawn(move||paired::send(f,&d.credential,"P").is_ok())));
+                                }
+                            }
+                            for (pin,h) in handles{if h.join().unwrap_or(false){auth.push(pin)}}
+                        });
+                    }
+                    (found,auth)
+                });
+                let _=tx.send(result);repaint.request_repaint();
             });
-            ui.add_space(8.0);
-            ui.add_enabled_ui(self.pending.is_none(), |ui| {
-                ui.label("Tên ghi nhớ (tùy chọn)");
-                ui.add(egui::TextEdit::singleline(&mut self.alias).char_limit(60));
-                ui.label("Địa chỉ IPv4:port hiển thị trên APK");
-                ui.add(egui::TextEdit::singleline(&mut self.address).char_limit(64));
-                ui.label("Mã xác thực chứng chỉ (64 ký tự)");
-                ui.add(egui::TextEdit::singleline(&mut self.fingerprint).char_limit(64));
-                ui.label("Mã phiên mới (32 ký tự)");
-                ui.add(egui::TextEdit::singleline(&mut self.code).password(true).char_limit(32));
-                if daily {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut self.hour).range(0..=23).prefix("Giờ "));
-                        ui.add(egui::DragValue::new(&mut self.minute).range(0..=59).prefix("Phút "));
-                        ui.strong(format!("{:02}:{:02}", self.hour, self.minute));
-                    });
-                } else {
-                    ui.add(egui::Slider::new(&mut self.minutes, 1..=120).text("Nhắc sau (phút)"));
-                }
-                if ui.button(if daily { "Gửi lịch hằng ngày" } else { "Gửi nhắc nghỉ ngơi" }).clicked() {
-                    let address = self.address.clone();
-                    let pin = self.fingerprint.trim().to_ascii_lowercase();
-                    let code = std::mem::take(&mut self.code);
-                    let alias = self.alias.trim().to_string();
-                    let reminder = if daily { lan::Reminder::Daily(self.hour, self.minute) } else { lan::Reminder::Countdown(self.minutes) };
-                    let (tx, rx) = mpsc::channel();
-                    self.pending = Some(rx);
-                    self.result = "Đang gửi yêu cầu...".into();
-                    let repaint = ctx.clone();
-                    std::thread::spawn(move || {
-                        let result = lan::send(&address, &pin, &code, reminder);
-                        let _ = tx.send((result, pin, alias));
-                        repaint.request_repaint();
-                    });
-                }
-            });
+        }
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+    fn online(&self)->bool { self.authenticated.iter().any(|p|p==&self.fingerprint) }
+    fn selected(&self)->bool { self.config.devices.iter().any(|d|d.fingerprint==self.fingerprint&&!d.credential.is_empty()) }
+    fn begin_pair(&mut self,ctx:&egui::Context,f:paired::Found){
+        if !self.config.parent_pin.configured(){self.pin_open=true;self.pin_target=None;self.pin_error="Thiết lập PIN phụ huynh trước khi ghép nối.".into();return}
+        let nonce=match paired::random_hex(16){Ok(n)=>n,Err(e)=>{self.result=e;return}};
+        self.result=format!("So sánh mã {} trên APK và nhấn Kết nối. Chờ tối đa 45 giây.",paired::comparison(&f.pin,&nonce));
+        let (tx,rx)=mpsc::channel();self.pending=Some(rx);let repaint=ctx.clone();
+        std::thread::spawn(move||{let result=paired::pair(&f,&nonce);let _=tx.send(Job::Pair(f,result));repaint.request_repaint();});
+    }
+    fn begin_command(&mut self,ctx:&egui::Context,pin:&str,command:String){
+        let Some(f)=self.discovered.iter().find(|f|f.pin==pin).cloned() else {self.result="Không tìm thấy APK trên Wi-Fi. Không gửi lại lệnh cũ.".into();return};
+        let Some(d)=self.config.devices.iter().find(|d|d.fingerprint==pin&&!d.credential.is_empty()) else {self.result="Chưa ghép nối.".into();return};
+        let credential=d.credential.clone();let (tx,rx)=mpsc::channel();self.pending=Some(rx);
+        self.result="Đang xác thực và gửi yêu cầu…".into();let repaint=ctx.clone();
+        std::thread::spawn(move||{let result=paired::send(&f,&credential,&command);let _=tx.send(Job::Command(f,command,result));repaint.request_repaint();});
+    }
+    fn connection(&mut self,ui:&mut egui::Ui,ctx:&egui::Context,daily:bool){
+        card(ui,|ui|{
+            section(ui,if daily{"Đặt lịch hằng ngày"}else{"Nhắc nghỉ ngơi"});
+            if !self.selected(){ui.label("Chọn một thiết bị đã ghép nối trước.");}
+            ui.label(format!("Thiết bị: {}",if self.alias.is_empty(){"—"}else{&self.alias}));
+            if daily {
+                ui.horizontal(|ui|{ui.add(egui::DragValue::new(&mut self.hour).range(0..=23).prefix("Giờ "));ui.add(egui::DragValue::new(&mut self.minute).range(0..=59).prefix("Phút "));});
+            }else{ui.add(egui::Slider::new(&mut self.minutes,1..=120).text("Nhắc sau (phút)"));}
+            if ui.add_enabled(self.selected()&&self.online()&&self.pending.is_none(),egui::Button::new("Gửi yêu cầu")).clicked(){
+                let cmd=if daily{format!("D {} {}",self.hour,self.minute)}else{format!("R {}",self.minutes)};
+                let pin=self.fingerprint.clone();self.begin_command(ctx,&pin,cmd);
+            }
+            ui.small("Không phải nhập IP hoặc mã phiên. Chỉ gửi nhắc nghỉ, không khóa Android.");
             ui.label(&self.result);
-            ui.small("Không lưu mã phiên hoặc IP. Phải mở phiên mới trên APK cho lần tiếp theo. ACK chỉ xác nhận đã đặt lịch, không xác nhận thông báo đã hiển thị.");
         });
     }
-    fn selected(&self) -> bool {
-        self.config.devices.iter().any(|d| d.fingerprint == self.fingerprint)
+    fn discovery_panel(&mut self,ui:&mut egui::Ui,ctx:&egui::Context){
+        card(ui,|ui|{
+            section(ui,"Thiết bị trong mạng nội bộ");
+            if ui.add_enabled(self.scan_rx.is_none()&&self.pending.is_none(),egui::Button::new("Tìm lại thiết bị")).clicked(){self.next_scan=Instant::now();}
+            ui.small(if self.scan_rx.is_some(){"Đang tìm trong Wi-Fi…"}else{"Tự tìm và xác thực lại mỗi 10 giây khi EXE mở."});
+            if !self.scan_notice.is_empty(){ui.label(&self.scan_notice);}
+            let mut pair=None;
+            for f in &self.discovered{
+                if self.config.devices.iter().any(|d|d.fingerprint==f.pin&&!d.credential.is_empty()){continue}
+                ui.horizontal(|ui|{
+                    ui.strong(&f.alias);
+                    if f.paired{ui.small("Đã ghép nối với máy khác hoặc cần thu hồi trên APK");}
+                    else if ui.add_enabled(self.pending.is_none(),egui::Button::new("Kết nối")).clicked(){pair=Some(f.clone());}
+                });
+            }
+            if self.discovered.is_empty(){ui.small("Mở Family Control trên Android, bật LAN một lần và cùng Wi-Fi.");}
+            if let Some(f)=pair{self.begin_pair(ctx,f);}
+            if !self.result.is_empty(){ui.label(&self.result);}
+        });
     }
     fn dashboard(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.small("Thiết bị / Chi tiết");
                 ui.label(egui::RichText::new(if self.alias.is_empty() { "Thiết bị gia đình" } else { &self.alias }).size(24.0).strong());
-                ui.small(if self.selected() { "Đã ghi nhớ · cần phiên LAN mới" } else { "Chưa chọn thiết bị đã xác thực" });
+                ui.small(if self.online() { "Đã ghép nối · Trực tuyến" } else if self.selected() {"Đã ghép nối · Chưa kết nối"} else { "Chưa chọn thiết bị đã xác thực" });
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(self.pending.is_none(), egui::Button::new(egui::RichText::new("Nhắc nghỉ").strong()).fill(accent(ui))).clicked() { self.show_connection = true; }
+                if ui.add_enabled(self.selected()&&self.online()&&self.pending.is_none(), egui::Button::new(egui::RichText::new("Nhắc nghỉ").strong()).fill(accent(ui))).clicked() { self.show_connection = true; }
                 if ui.add_enabled(self.selected(), egui::Button::new("Đổi tên")).clicked() { self.rename_value = self.alias.clone(); self.rename_open = true; }
                 if ui.button("Danh sách thiết bị").clicked() { self.tab = 5; }
             });
@@ -156,6 +212,7 @@ impl FamilyApp {
         ui.add_space(8.0);
         card(ui, |ui| { ui.small("Dữ liệu thiết bị: chưa chia sẻ từ Android · Không có số liệu từ xa"); });
         ui.add_space(10.0);
+        if !self.selected() && self.tab==0 { let ctx=ui.ctx().clone(); self.discovery_panel(ui,&ctx); ui.add_space(10.0); }
         match self.tab {
             0 => {
                 metrics(ui, &["Thời gian sử dụng hôm nay","Pin hiện tại","Wi-Fi hôm nay","Dữ liệu di động"]);
@@ -165,7 +222,7 @@ impl FamilyApp {
                     card(&mut cols[1], |ui| {
                         section(ui,"Trạng thái quản lý");
                         pair(ui,"Lịch tiếp theo","Xem trên Android");
-                        pair(ui,"Phiên LAN","Cần xác nhận");
+                        pair(ui,"Kết nối LAN",if self.online(){"Trực tuyến"}else{"Chưa kết nối"});
                         pair(ui,"Thống kê","Cục bộ");
                         if ui.button("Xem lịch tự động").clicked() { self.page=1; }
                     });
@@ -187,7 +244,7 @@ impl FamilyApp {
             _ => {
                 ui.columns(2, |cols| {
                     card(&mut cols[0], |ui| { section(ui,"Thống kê & lưu trữ"); pair(ui,"Lưu lịch sử","Cài trên APK"); pair(ui,"Thu thập thống kê","Cần đồng ý"); pair(ui,"Đồng bộ","Không sử dụng"); });
-                    card(&mut cols[1], |ui| { section(ui,"An toàn & kết nối"); pair(ui,"Mất mạng","Không khóa"); pair(ui,"Lịch ngoại tuyến","Lịch nhắc trên APK"); pair(ui,"Phiên LAN","120 giây"); });
+                    card(&mut cols[1], |ui| { section(ui,"An toàn & kết nối"); pair(ui,"Mất mạng","Không khóa"); pair(ui,"Lịch ngoại tuyến","Lịch nhắc trên APK"); pair(ui,"Ghép nối","Xác nhận một lần"); });
                 });
                 ui.add_space(10.0);
                 self.devices(ui);
@@ -196,63 +253,105 @@ impl FamilyApp {
         ui.add_space(12.0);
         if !self.result.is_empty() { ui.label(&self.result); }
     }
-    fn devices(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Thiết bị ghi nhớ");
-        ui.small("Chỉ ghi nhớ biệt danh và chứng chỉ đã xác thực; không theo dõi trạng thái trực tuyến.");
-        if self.config.devices.is_empty() { ui.label("Chưa có thiết bị đã xác thực."); }
-        let mut choose = None;
-        let mut delete = None;
-        let mut changed = false;
-        for (i, device) in self.config.devices.iter_mut().enumerate() {
-            ui.group(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Tên");
-                    if ui.add(egui::TextEdit::singleline(&mut device.alias).char_limit(60)).changed() { changed = true; }
-                });
-                ui.small(&device.fingerprint);
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(self.pending.is_none(), egui::Button::new("Chọn")).clicked() { choose = Some(i); }
-                    if ui.add_enabled(self.pending.is_none(),egui::Button::new("Quên thiết bị")).clicked() { delete = Some(i); }
+    fn devices(&mut self,ui:&mut egui::Ui){
+        let ctx=ui.ctx().clone();
+        self.discovery_panel(ui,&ctx);
+        ui.add_space(12.0);
+        section(ui,"Thiết bị đã ghi nhớ");
+        if self.config.devices.is_empty(){ui.small("Chưa có thiết bị.");}
+        let mut choose=None;let mut revoke=None;
+        for (i,d) in self.config.devices.iter().enumerate(){
+            card(ui,|ui|{
+                ui.strong(&d.alias);
+                ui.small(if d.credential.is_empty(){"Cần ghép nối lại"}else if self.authenticated.contains(&d.fingerprint){"Trực tuyến"}else{"Ngoại tuyến"});
+                ui.horizontal(|ui|{
+                    if ui.add_enabled(self.pending.is_none(),egui::Button::new("Chọn")).clicked(){choose=Some(i);}
+                    if ui.add_enabled(self.pending.is_none()&&(d.credential.is_empty()||self.authenticated.contains(&d.fingerprint)),egui::Button::new("Hủy ghép nối")).clicked(){revoke=Some(d.fingerprint.clone());}
                 });
             });
         }
-        if let Some(i) = choose {
-            let d = &self.config.devices[i];
-            self.alias = d.alias.clone();
-            self.fingerprint = d.fingerprint.clone();
-            self.address.clear(); self.code.clear(); self.result.clear(); self.tab=0;
+        if let Some(i)=choose{let d=&self.config.devices[i];self.alias=d.alias.clone();self.fingerprint=d.fingerprint.clone();self.tab=0;self.result.clear();}
+        if let Some(pin)=revoke{self.pin_target=Some(pin);self.pin_value.clear();self.pin_confirm.clear();self.pin_error.clear();self.pin_open=true;}
+        ui.small("Hủy từ EXE cần PIN và APK trực tuyến. Nếu APK đã thu hồi tại chỗ, có thể xóa ghi nhớ cũ sau xác thực PIN.");
+        if self.selected()&&!self.online()&&ui.add_enabled(self.pending.is_none(),egui::Button::new("Xóa ghi nhớ ngoại tuyến")).clicked(){
+            self.pin_target=Some(format!("local:{}",self.fingerprint));self.pin_value.clear();self.pin_confirm.clear();self.pin_error="Chỉ xóa ghi nhớ EXE; nếu APK chưa thu hồi, cần thu hồi trên APK.".into();self.pin_open=true;
         }
-        if let Some(i) = delete {
-            if self.config.devices[i].fingerprint==self.fingerprint {
-                self.fingerprint.clear(); self.alias.clear(); self.code.clear(); self.address.clear(); self.result.clear(); self.rename_open=false;
-            }
-            self.config.devices.remove(i); changed = true;
-        }
-        if changed { self.save(); }
     }
+    fn remove_local(&mut self,pin:&str){
+        self.config.devices.retain(|d|d.fingerprint!=pin);self.authenticated.retain(|p|p!=pin);
+        if self.fingerprint==pin{self.fingerprint.clear();self.alias.clear();self.show_connection=false;self.rename_open=false;}
+        self.save();self.next_scan=Instant::now();
+    }
+    fn pin_dialog(&mut self,ctx:&egui::Context){
+        if !self.pin_open{return}
+        let setup=!self.config.parent_pin.configured();
+        let mut close=false;
+        egui::Window::new(if setup{"Thiết lập PIN phụ huynh"}else{"Xác thực phụ huynh"}).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,egui::Vec2::ZERO).show(ctx,|ui|{
+            ui.label(if setup{"PIN 6–12 chữ số, chỉ dùng tại EXE."}else{"Xác nhận hủy ghép nối."});
+            let locked=self.pin_until.map(|t|t>Instant::now()).unwrap_or(false);
+            if locked{ui.label("Nhập sai 3 lần. Thử lại sau 5 phút.");}
+            ui.add_enabled_ui(!locked,|ui|{
+                ui.add(egui::TextEdit::singleline(&mut self.pin_value).password(true).char_limit(12));
+                if setup{ui.label("Nhập lại PIN");ui.add(egui::TextEdit::singleline(&mut self.pin_confirm).password(true).char_limit(12));}
+                if ui.button("Xác nhận").clicked(){
+                    if setup{
+                        if self.pin_value!=self.pin_confirm{self.pin_error="PIN không trùng.".into();}
+                        else{match self.config.parent_pin.set(&self.pin_value){Ok(())=>{self.save();self.result="Đã thiết lập PIN. Chọn Kết nối để ghép nối.".into();close=true;},Err(e)=>self.pin_error=e}}
+                    }else if self.config.parent_pin.verify(&self.pin_value){
+                        self.pin_failures=0;self.pin_until=None;
+                        if let Some(target)=self.pin_target.take(){
+                            if let Some(pin)=target.strip_prefix("local:"){self.remove_local(pin);self.result="Đã xóa ghi nhớ trên EXE.".into();}
+                            else if self.config.devices.iter().any(|d|d.fingerprint==target&&d.credential.is_empty()){self.remove_local(&target);}
+                            else{self.begin_command(ctx,&target,"U".into());}
+                        }
+                        close=true;
+                    }else{
+                        if self.pin_until.take().is_some(){self.pin_failures=0;}
+                        self.pin_failures+=1;self.pin_error="PIN không đúng.".into();
+                        if self.pin_failures>=3{self.pin_until=Some(Instant::now()+Duration::from_secs(300));}
+                    }
+                    self.pin_value.clear();self.pin_confirm.clear();
+                }
+            });
+            ui.label(&self.pin_error);
+            if ui.button("Hủy").clicked(){close=true;}
+        });
+        if close{self.pin_open=false;self.pin_target=None;self.pin_value.clear();self.pin_confirm.clear();self.pin_error.clear();}
+    }
+
 }
 impl eframe::App for FamilyApp {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if let Some(rx) = &self.pending {
-            match rx.try_recv() {
-                Ok((result,pin,alias)) => {
-                    self.pending = None;
-                    match result {
-                        Ok(()) => {
-                            self.result = "APK đã xác nhận đặt nhắc nghỉ ngơi.".into();
-                            if !alias.is_empty() {
-                                if let Some(d) = self.config.devices.iter_mut().find(|d| d.fingerprint == pin) { d.alias = alias; }
-                                else if self.config.devices.len() < 100 { self.config.devices.push(Device { alias, fingerprint: pin }); }
-                                self.save();
-                            }
+        if let Some(rx)=&self.pending {
+            match rx.try_recv(){
+                Ok(job)=>{
+                    self.pending=None;self.next_scan=Instant::now();
+                    match job{
+                        Job::Pair(f,Ok(credential))=>{
+                            self.config.devices.retain(|d|d.fingerprint!=f.pin);
+                            if self.config.devices.len()<100{
+                                self.config.devices.push(Device{alias:f.alias.clone(),fingerprint:f.pin.clone(),credential});
+                                self.alias=f.alias;self.fingerprint=f.pin;self.tab=0;self.page=0;
+                                self.result="Đã ghép nối thành công. Lần sau tự kết nối.".into();self.save();
+                            }else{self.result="Danh sách đầy; thu hồi trên APK.".into();}
                         },
-                        Err(e) => self.result = e,
+                        Job::Pair(_,Err(e))=>self.result=e,
+                        Job::Command(f,cmd,Ok(()))=>{
+                            if cmd=="U"{self.remove_local(&f.pin);self.result="Đã hủy ghép nối cả hai thiết bị.".into();}
+                            else{self.result="APK đã xác nhận đặt lịch nhắc.".into();}
+                        },
+                        Job::Command(_,_,Err(e))=>self.result=e,
                     }
                 },
-                Err(mpsc::TryRecvError::Disconnected) => { self.pending = None; self.result = "Phiên đã kết thúc.".into(); },
-                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
+                Err(mpsc::TryRecvError::Disconnected)=>{self.pending=None;self.result="Yêu cầu kết thúc.".into();},
+                Err(mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(Duration::from_millis(250))
             }
         }
+        #[cfg(feature="ui-capture")]
+        let capture_active=self.capture.is_some();
+        #[cfg(not(feature="ui-capture"))]
+        let capture_active=false;
+        if !capture_active {self.scan(ctx);}
         #[cfg(feature="ui-capture")]
         if let Some((path, frames))=&mut self.capture {
             if let Some(image)=ctx.input(|i|i.events.iter().find_map(|e|match e { egui::Event::Screenshot {image,..}=>Some(image.clone()),_=>None })) {
@@ -279,7 +378,7 @@ impl eframe::App for FamilyApp {
         });
         */
         egui::TopBottomPanel::bottom("footer").show(ctx, |ui| {
-            ui.horizontal(|ui| { ui.small("Phát triển hệ thống bởi tamnv2"); ui.separator(); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.small("Family Control · 1.0.0-rc.3"); }); });
+            ui.horizontal(|ui| { ui.small("Phát triển hệ thống bởi tamnv2"); ui.separator(); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.small("Family Control · 1.0.0-rc.4"); }); });
         });
         egui::SidePanel::left("navigation").exact_width(175.0).show(ctx, |ui| {
             ui.add_space(16.0);
@@ -296,7 +395,7 @@ impl eframe::App for FamilyApp {
                 ui.add_space(4.0);
             }
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui| {
-                ui.small("Chỉ kết nối theo phiên");
+                ui.small("Tự tìm thiết bị cùng Wi-Fi");
                 ui.label(egui::RichText::new("Mạng nội bộ").strong());
                 ui.separator();
             });
@@ -315,11 +414,12 @@ impl eframe::App for FamilyApp {
                     });
                     if ui.button("Lưu").clicked() { self.save(); }
                     ui.label("Thống kê, thời gian lưu và giới hạn ứng dụng được quản lý cục bộ trên Android.");
+                    if !self.config.parent_pin.configured() && ui.button("Thiết lập PIN phụ huynh").clicked(){self.pin_open=true;self.pin_target=None;}
                 }
                 _ => {
                     ui.heading("Thông tin phần mềm");
                     ui.label("Family Control hỗ trợ phụ huynh nhắc nghỉ ngơi và quản lý thời gian một cách minh bạch.");
-                    ui.label("Không cloud, không theo dõi bí mật, không chặn gỡ cài đặt. Chỉ gửi nhắc nghỉ ngơi qua phiên LAN được mở tại Android.");
+                    ui.label("Không cloud, không theo dõi bí mật, không chặn gỡ cài đặt. Ghép nối một lần, tự xác thực qua LAN khi APK mở.");
                     ui.label("Bản ứng viên chưa xác minh trên thiết bị thật. Windows EXE chưa có chữ ký Authenticode.");
                     ui.hyperlink_to("Mã nguồn GitHub", "https://github.com/tamnv2/family_control");
                 }
@@ -350,6 +450,7 @@ impl eframe::App for FamilyApp {
                 });
             if close { self.rename_open=false; }
         }
+        self.pin_dialog(ctx);
     }
 }
 fn rgb(r:u8,g:u8,b:u8)->egui::Color32 { egui::Color32::from_rgb(r,g,b) }

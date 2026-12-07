@@ -47,19 +47,19 @@ pub fn send_reminder(address: &str, fingerprint: &str, code: &str, minutes: u16)
     send(address, fingerprint, code, Reminder::Countdown(minutes))
 }
 pub fn send(address: &str, fingerprint: &str, code: &str, reminder: Reminder) -> Result<(), String> {
-    let address: SocketAddr = address.trim().parse().map_err(|_| "Nhập địa chỉ IPv4:port trên APK")?;
+    let code = code.trim();
+    if code.len()!=32 || !code.bytes().all(|c|c.is_ascii_hexdigit()) { return Err("Mã phiên không hợp lệ".into()); }
+    let response=exchange(address,fingerprint,&reminder.wire(code)?,5)?;
+    if response=="OK" {Ok(())} else {Err("APK từ chối yêu cầu".into())}
+}
+pub fn exchange(address: &str, fingerprint: &str, request: &str, timeout_secs:u64) -> Result<String,String> {
+    let address: SocketAddr = address.trim().parse().map_err(|_| "Địa chỉ LAN không hợp lệ")?;
     let ip = match address.ip() {
         std::net::IpAddr::V4(ip) if ip.is_private() && ip != Ipv4Addr::UNSPECIFIED => ip,
-        _ => return Err("Chỉ chấp nhận địa chỉ IPv4 riêng trong LAN".into()),
+        _ => return Err("Chỉ chấp nhận IPv4 riêng trong LAN".into()),
     };
-    if address.port() == 0 { return Err("Tham số không hợp lệ".into()); }
-    let pin: [u8;32] = hex::decode(fingerprint.trim()).map_err(|_| "Mã xác thực chứng chỉ không hợp lệ")?
-        .try_into().map_err(|_| "Mã xác thực phải có 64 ký tự hex")?;
-    let code = code.trim();
-    if code.len() != 32 || !code.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Mã phiên phải có 32 ký tự hex".into());
-    }
-    let request = reminder.wire(code)?;
+    if address.port()==0 || request.len()>160 || !request.ends_with('\n') {return Err("Tham số không hợp lệ".into());}
+    let pin: [u8;32] = hex::decode(fingerprint.trim()).map_err(|_| "Chứng chỉ không hợp lệ")?.try_into().map_err(|_| "Chứng chỉ không hợp lệ")?;
     let provider = rustls::crypto::ring::default_provider();
     let algorithms = provider.signature_verification_algorithms;
     let cfg = ClientConfig::builder_with_provider(Arc::new(provider))
@@ -69,21 +69,23 @@ pub fn send(address: &str, fingerprint: &str, code: &str, reminder: Reminder) ->
     let name = ServerName::IpAddress(std::net::IpAddr::V4(ip).into());
     let conn = ClientConnection::new(Arc::new(cfg), name).map_err(|_| "Không tạo được phiên TLS")?;
     let socket = TcpStream::connect_timeout(&address, Duration::from_secs(4)).map_err(|_| "Không kết nối được APK")?;
-    socket.set_read_timeout(Some(Duration::from_secs(5))).map_err(|_| "Lỗi socket")?;
+    socket.set_read_timeout(Some(Duration::from_secs(timeout_secs))).map_err(|_| "Lỗi socket")?;
     socket.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| "Lỗi socket")?;
     let mut stream = StreamOwned::new(conn, socket);
-    // Rustls completes and authenticates TLS before transmitting application bytes.
-    stream.write_all(request.as_bytes()).map_err(|_| "Kết nối TLS hoặc mã chứng chỉ không hợp lệ")?;
+    stream.write_all(request.as_bytes()).map_err(|_| "TLS hoặc chứng chỉ không hợp lệ")?;
     stream.flush().map_err(|_| "Không gửi được lệnh")?;
-    let mut response = Vec::new();
-    let mut terminated = false;
-    for _ in 0..16 {
-        let mut b = [0u8];
+    let mut response=Vec::new();
+    let deadline=std::time::Instant::now()+Duration::from_secs(timeout_secs);
+    for _ in 0..160 {
+        if std::time::Instant::now()>=deadline {return Err("Hết thời gian xác nhận".into());}
+        stream.sock.set_read_timeout(Some(deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1)))).map_err(|_| "Lỗi socket")?;
+        let mut b=[0u8];
         stream.read_exact(&mut b).map_err(|_| "Chưa nhận xác nhận từ APK")?;
-        if b[0] == b'\n' { terminated = true; break; }
+        if b[0]==b'\n' {return String::from_utf8(response).map_err(|_|"Phản hồi không hợp lệ".into());}
+        if !(32..=126).contains(&b[0]) {break;}
         response.push(b[0]);
     }
-    if terminated && response == b"OK" { Ok(()) } else { Err("APK từ chối hoặc phiên đã hết hạn".into()) }
+    Err("Phản hồi không hợp lệ".into())
 }
 
 #[cfg(test)]

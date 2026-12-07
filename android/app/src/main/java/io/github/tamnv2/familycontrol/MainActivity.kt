@@ -27,7 +27,7 @@ class MainActivity : Activity() {
     private var page = 0
     private lateinit var localUsage: LocalUsagePanel
     private lateinit var parentSettings: ParentSettings
-    private lateinit var lanReminder: LanReminder
+    private lateinit var lanReminder: PairedLan
     private lateinit var root: LinearLayout
     private var statistics: LocalUsagePanel.Dashboard? = null
     private var reading = false
@@ -156,15 +156,16 @@ class MainActivity : Activity() {
         if (!prefs.contains("id")) prefs.edit().putString("id", UUID.randomUUID().toString()).apply()
         localUsage = LocalUsagePanel(this, prefs)
         parentSettings = ParentSettings(this, prefs)
-        lanReminder = LanReminder(this)
+        lanReminder = PairedLan(this,prefs) { if(!isFinishing&&!isDestroyed&&::root.isInitialized)render() }
         render()
     }
     override fun onResume() {
         super.onResume()
+        if (::lanReminder.isInitialized) lanReminder.start()
         if (::root.isInitialized) render()
     }
     override fun onStop() {
-        if (::lanReminder.isInitialized) lanReminder.close()
+        if (::lanReminder.isInitialized) lanReminder.stop()
         if (::localUsage.isInitialized) localUsage.hide()
         ++statsGeneration
         statistics=null; reading=false; statsStatus="Chưa đọc thống kê"
@@ -229,11 +230,21 @@ class MainActivity : Activity() {
                     addView(action("Đổi tên ghi nhớ") { rename() })
                 })
                 body.addView(section("Kết nối & lịch").apply {
-                    row(this,"Máy điều khiển","Xác nhận tại APK","Theo phiên")
+                    row(this,"Máy điều khiển","Ghép nối một lần",if(lanReminder.paired()) "Đã ghép nối" else "Chưa ghép nối")
+                    row(this,"Tìm thiết bị","Cùng Wi-Fi",lanReminder.state())
                     addView(label(DailyRestReminder.description(this@MainActivity),13f))
-                    addView(action("Kiểm tra mạng") { render() })
-                    addView(action("Mở phiên nhận nhắc một lần") { openLan(false) })
-                    addView(action("Mở phiên nhận lịch hằng ngày") { openLan(true) })
+                    addView(action(if(lanReminder.enabled()) "Tắt kết nối LAN" else "Bật kết nối LAN") {
+                        if(lanReminder.enabled()) lanReminder.setEnabled(false)
+                        else android.app.AlertDialog.Builder(this@MainActivity).setTitle("Bật tìm thiết bị LAN")
+                            .setMessage("Family Control sẽ tự xuất hiện trên EXE cùng Wi-Fi khi ứng dụng đang mở. Ghép nối cần xác nhận lần đầu, chỉ nhận nhắc nghỉ ngơi và lịch. Có thể tắt bất cứ lúc nào.")
+                            .setNegativeButton("Hủy",null).setPositiveButton("Bật"){_,_->lanReminder.setEnabled(true)}.show()
+                    })
+                    if(lanReminder.paired()) addView(action("Thu hồi ghép nối tại thiết bị") {
+                        android.app.AlertDialog.Builder(this@MainActivity).setTitle("Thu hồi kết nối?")
+                            .setMessage("Xóa quyền của EXE và hủy lịch nhắc hiện tại.")
+                            .setNegativeButton("Hủy",null).setPositiveButton("Thu hồi"){_,_->lanReminder.revoke()}.show()
+                    })
+                    addView(action("Kiểm tra / tìm lại mạng") { lanReminder.stop();lanReminder.start();render() })
                 })
                 body.addView(section("Quyền cần thiết").apply {
                     row(this,"Thông báo","Nhắc nghỉ ngơi",if(notificationPermission()) "Đã cấp" else "Chưa cấp")
@@ -287,14 +298,6 @@ class MainActivity : Activity() {
         root.addView(label("Family Control "+version()+" · tamnv2",11f).apply { gravity=Gravity.CENTER; setPadding(0,dp(8),0,dp(10)) })
         setContentView(root)
         root.requestApplyInsets()
-    }
-    private fun openLan(daily: Boolean) {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 93)
-            Toast.makeText(this, "Cấp quyền thông báo, sau đó mở lại phiên.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        lanReminder.open(daily)
     }
     private fun rename() {
         val input = EditText(this).apply { setSingleLine(true); setText(prefs.getString("alias", Build.MODEL)); filters = arrayOf(android.text.InputFilter.LengthFilter(60)) }
