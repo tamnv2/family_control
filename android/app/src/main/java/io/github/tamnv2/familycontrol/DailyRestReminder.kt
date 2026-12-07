@@ -76,7 +76,7 @@ class DailyRestReminder : BroadcastReceiver() {
             if (DailySchedule.deliverable(due, now)) {
                 val manager = notifications(c)
                 manager.createNotificationChannel(NotificationChannel(CHANNEL, "Lịch nghỉ hằng ngày", NotificationManager.IMPORTANCE_DEFAULT))
-                val open = PendingIntent.getActivity(c, REQUEST, Intent(c, MainActivity::class.java),
+                val open = PendingIntent.getActivity(c, REQUEST, Intent(c, RestActivity::class.java),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val n = Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_family)
                     .setContentTitle("Đến giờ nghỉ ngơi").setContentText("Family Control · Lịch nhắc hằng ngày.")

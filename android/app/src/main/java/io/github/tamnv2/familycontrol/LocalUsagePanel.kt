@@ -86,6 +86,37 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
         worker.shutdownNow()
     }
 
+    data class DashboardApp(val label:String,val millis:Long,val warning:Boolean)
+    data class Dashboard(val appMillis:Long?,val wifi:Pair<Long,Long>?,val mobile:Pair<Long,Long>?,val warnings:Int,val apps:List<DashboardApp>)
+    fun canRead() = prefs.getBoolean("usage_local_consent",false) && allowed()
+    fun loadDashboard(done:(Dashboard?)->Unit) {
+        if(closed || !canRead()) { done(null); return }
+        val token=++generation
+        worker.execute {
+            val report=try { readReport() } catch (_:Exception) { null }
+            activity.runOnUiThread {
+                if(!closed && token==generation) {
+                    if(report==null || !canRead()) done(null)
+                    else {
+                        val apps=report.apps.map { a -> DashboardApp(a.label,a.millis,UsageLimit.reached(a.millis,limits.getInt(a.packageName,0))) }
+                        done(Dashboard(report.appMillis,report.wifi,report.mobile,apps.count { it.warning },apps))
+                    }
+                }
+            }
+        }
+    }
+    fun sevenDays(): List<Pair<String,Long?>> {
+        purge()
+        val today=LocalDate.now()
+        return (6 downTo 0).map { i ->
+            val date=today.minusDays(i.toLong())
+            val value=if(!canRead()) null else try {
+                val j=JSONObject(history.getString(date.toEpochDay().toString(),"{}") ?: "{}")
+                if(j.has("app_ms")) j.getLong("app_ms").takeIf { it>=0 } else null
+            } catch (_:Exception) { null }
+            date.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM")) to value
+        }
+    }
     private fun allowed(): Boolean = try {
         val ops = activity.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
         ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), activity.packageName) == AppOpsManager.MODE_ALLOWED

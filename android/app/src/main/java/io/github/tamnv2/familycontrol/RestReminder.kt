@@ -17,7 +17,7 @@ class RestReminder : BroadcastReceiver() {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Nhắc nghỉ ngơi", NotificationManager.IMPORTANCE_DEFAULT))
-        val open = PendingIntent.getActivity(context, 1, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val open = PendingIntent.getActivity(context, 1, Intent(context, RestActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_family).setContentTitle("Đến giờ nghỉ ngơi")
             .setContentText("Family Control · Đã đến thời điểm nghỉ đã đặt.")

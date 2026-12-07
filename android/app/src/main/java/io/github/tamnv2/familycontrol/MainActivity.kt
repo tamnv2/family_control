@@ -29,6 +29,9 @@ class MainActivity : Activity() {
     private lateinit var parentSettings: ParentSettings
     private lateinit var lanReminder: LanReminder
     private lateinit var root: LinearLayout
+    private var statistics: LocalUsagePanel.Dashboard? = null
+    private var reading = false
+    private var statsStatus = "Chưa đọc thống kê"
     private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private fun color(light: String, night: String) = Color.parseColor(if (dark) night else light)
     private val bg get() = color("#F4F6F9", "#10161E")
@@ -46,12 +49,97 @@ class MainActivity : Activity() {
     private fun block(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(16), dp(12), dp(16), dp(12))
-        background = GradientDrawable().apply { setColor(panel); cornerRadius = dp(12).toFloat() }
+        background = surface(panel, 8, true)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
     }
+    private fun surface(fill: Int, radius: Int = 6, border: Boolean = false) = GradientDrawable().apply {
+        setColor(fill); cornerRadius = dp(radius).toFloat()
+        if (border) setStroke(dp(1), color("#D9E2ED", "#2C3D50"))
+    }
     private fun action(text: String, fn: () -> Unit) = Button(this).apply {
-        this.text = text; isAllCaps = false; setTextColor(accent)
+        this.text = text; isAllCaps = false; textSize = 13f; setTypeface(null, Typeface.BOLD)
+        setTextColor(accent); minHeight = dp(42); minimumHeight = dp(42)
+        setPadding(dp(10), dp(8), dp(10), dp(8))
+        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(color("#220F55CF", "#338AAFFF")), surface(panel, 6, true), null)
+        layoutParams = LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(7) }
         setOnClickListener { fn() }
+    }
+    private fun section(title: String) = block().apply { addView(label(title, 16f, true)); addView(rule()) }
+    private fun rule() = View(this).apply { setBackgroundColor(color("#DDE5EF", "#2A3949")); layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin=dp(5); bottomMargin=dp(5) } }
+    private fun row(parent: LinearLayout, title: String, detail: String, value: String) {
+        val line = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; setPadding(0,dp(4),0,dp(4)) }
+        val left = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; addView(label(title,14f,true)); if(detail.isNotEmpty()) addView(label(detail,12f)) }
+        line.addView(left,LinearLayout.LayoutParams(0,-2,1f))
+        line.addView(label(value,12f,true).apply { gravity=Gravity.END; maxWidth=dp(145) })
+        parent.addView(line); parent.addView(rule())
+    }
+    private fun wifi(): Boolean = try {
+        val cm=getSystemService(android.net.ConnectivityManager::class.java)
+        val caps=cm.getNetworkCapabilities(cm.activeNetwork)
+        caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+    } catch (_:Exception) { false }
+    private fun notificationPermission() = getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+    private fun version() = packageManager.getPackageInfo(packageName,0).versionName ?: ""
+    private fun statValue(ms: Long?): String = ms?.let { val m=it/60000; "${m/60}g ${m%60}p" } ?: "—"
+    private fun traffic(v: Pair<Long,Long>?): String = v?.let { String.format(java.util.Locale.US,"%.1f MiB",(it.first.toDouble()+it.second)/1048576.0) } ?: "—"
+    private fun metricRow(body:LinearLayout, a:Pair<String,String>, b:Pair<String,String>) {
+        val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+        listOf(a,b).forEachIndexed { i, p ->
+            val tile=block().apply { addView(label(p.first,12f)); addView(label(p.second,22f,true)) }
+            row.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply { bottomMargin=dp(8); if(i==0) rightMargin=dp(8) })
+        }
+        body.addView(row)
+    }
+    private fun refreshStats() {
+        if (reading) return
+        reading=true; statsStatus="Đang đọc thống kê…"; render()
+        localUsage.loadDashboard { data ->
+            reading=false; statistics=data
+            statsStatus=if(data==null) "Cần đồng ý và cấp quyền thống kê." else "Cập nhật: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
+            render()
+        }
+    }
+    private fun renderStats(body:LinearLayout) {
+        if (!localUsage.canRead()) statistics=null
+        val data=statistics
+        body.addView(block().apply {
+            addView(label(statsStatus,12f))
+            addView(action("Đọc thống kê hôm nay") { refreshStats() }.apply { isEnabled=!reading })
+            addView(action("Quyền và lịch sử thống kê") { localUsage.show() })
+        })
+        metricRow(body,"Sử dụng hôm nay" to statValue(data?.appMillis),"Wi-Fi" to traffic(data?.wifi))
+        metricRow(body,"Di động" to traffic(data?.mobile),"Cảnh báo hôm nay" to (data?.warnings?.toString() ?: "—"))
+        body.addView(section("Ứng dụng hôm nay").apply {
+            if(data==null || data.apps.isEmpty()) addView(label("Chưa có dữ liệu đã cấp quyền.",13f))
+            else {
+                val max=data.apps.maxOf { it.millis }.coerceAtLeast(1L)
+                data.apps.take(8).forEach { app ->
+                    addView(label(app.label + if(app.warning) " · Vượt giới hạn" else "",14f,true))
+                    addView(label(statValue(app.millis),12f))
+                    addView(ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply {
+                        this.max=1000; progress=(app.millis.toDouble()/max*1000).toInt()
+                        progressTintList=android.content.res.ColorStateList.valueOf(if(app.warning) color("#A76B08","#F5C56F") else accent)
+                        layoutParams=LinearLayout.LayoutParams(-1,dp(5))
+                    })
+                    addView(rule())
+                }
+            }
+            addView(action("Đặt giới hạn / Lưu tổng hợp") { localUsage.show() })
+        })
+        body.addView(section("7 ngày gần nhất").apply {
+            val series=localUsage.sevenDays()
+            val peak=series.mapNotNull { it.second }.maxOrNull()?.coerceAtLeast(1L) ?: 1L
+            val chart=LinearLayout(this@MainActivity).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.BOTTOM }
+            series.forEach { (day,ms) ->
+                val col=LinearLayout(this@MainActivity).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL }
+                col.addView(label(statValue(ms),10f).apply { gravity=Gravity.CENTER })
+                val bar=View(this@MainActivity).apply { background=surface(if(ms==null) color("#DFE5EF","#2A3949") else accent,3) }
+                col.addView(bar,LinearLayout.LayoutParams(dp(22),dp(if(ms==null) 2 else (ms.toDouble()/peak*85).toInt().coerceAtLeast(2))))
+                col.addView(label(day,10f).apply { gravity=Gravity.CENTER })
+                chart.addView(col,LinearLayout.LayoutParams(0,dp(128),1f))
+            }
+            addView(chart); addView(label("Chỉ hiển thị tổng hợp đã lưu tại máy. Không có dữ liệu = —.",12f))
+        })
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,6 +153,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         if (::lanReminder.isInitialized) lanReminder.close()
         if (::localUsage.isInitialized) localUsage.hide()
+        statistics=null; reading=false; statsStatus="Chưa đọc thống kê"
         super.onStop()
     }
     override fun onDestroy() {
@@ -85,97 +174,103 @@ class MainActivity : Activity() {
             }
         }
         val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(10))
-            addView(label("Family Control", 24f, true))
-            addView(label("Family Control · nhắc nghỉ ngơi và thống kê cục bộ", 13f))
+            orientation = LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(10))
+            addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.ic_family); contentDescription="Family Control" },LinearLayout.LayoutParams(dp(42),dp(42)))
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation=LinearLayout.VERTICAL; setPadding(dp(9),0,0,0)
+                addView(label("Family Control",20f,true)); addView(label("Quản lý thời gian",12f))
+            },LinearLayout.LayoutParams(0,-2,1f))
+            addView(label(if(wifi()) "LAN" else "Ngoại tuyến",12f,true).apply {
+                setPadding(dp(9),dp(5),dp(9),dp(5))
+                setTextColor(if(wifi()) color("#08784E","#87D4A5") else muted)
+                background=surface(if(wifi()) color("#E1F3E9","#193C30") else panel)
+            })
         }
         root.addView(header)
+        val nav=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(dp(12),0,dp(12),dp(7)) }
+        listOf("Thiết bị","Thống kê","Quản lý","Thông tin").forEachIndexed { index,title ->
+            val view=TextView(this).apply {
+                text=title; gravity=Gravity.CENTER; textSize=13f; setTypeface(null,Typeface.BOLD)
+                setTextColor(if(page==index) accent else muted)
+                if(page==index) background=surface(color("#E1EAFC","#293F62"))
+                setPadding(dp(2),dp(11),dp(2),dp(11)); isFocusable=true
+                setOnClickListener { page=index; render() }
+            }
+            nav.addView(view,LinearLayout.LayoutParams(0,-2,1f).apply { rightMargin=dp(3) })
+        }
+        root.addView(nav); root.addView(rule())
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(16))
         }
         val scroll = ScrollView(this).apply { addView(body) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        when (page) {
+        when(page) {
             0 -> {
-                val b = block()
-                b.addView(label(prefs.getString("alias", Build.MODEL) ?: Build.MODEL, 20f, true))
-                b.addView(label("ID: " + prefs.getString("id", "")))
-                b.addView(label("Android " + Build.VERSION.RELEASE))
-                b.addView(label("Kết nối LAN theo phiên xác nhận tại chỗ"))
-                b.addView(action("Đổi tên ghi nhớ") { rename() })
-                body.addView(b)
-                val c = block()
-                c.addView(label("Thông tin thiết bị", 18f, true))
-                c.addView(label("Hãng: " + Build.MANUFACTURER))
-                c.addView(label("Model: " + Build.MODEL))
-                c.addView(label("Kiến trúc: " + Build.SUPPORTED_ABIS.joinToString()))
-                body.addView(c)
+                body.addView(block().apply {
+                    addView(label("Thiết bị này",12f,true))
+                    addView(label(prefs.getString("alias",Build.MODEL) ?: Build.MODEL,22f,true))
+                    addView(label("ID: "+prefs.getString("id",""),12f))
+                    row(this,"Trạng thái","","Không hạn chế")
+                    addView(action("Đổi tên ghi nhớ") { rename() })
+                })
+                body.addView(section("Kết nối & lịch").apply {
+                    row(this,"Máy điều khiển","Xác nhận tại APK","Theo phiên")
+                    addView(label(DailyRestReminder.description(this@MainActivity),13f))
+                    addView(action("Kiểm tra mạng") { render() })
+                    addView(action("Mở phiên nhận nhắc một lần") { openLan(false) })
+                    addView(action("Mở phiên nhận lịch hằng ngày") { openLan(true) })
+                })
+                body.addView(section("Quyền cần thiết").apply {
+                    row(this,"Thông báo","Nhắc nghỉ ngơi",if(notificationPermission()) "Đã cấp" else "Chưa cấp")
+                    row(this,"Thống kê sử dụng","Chỉ đọc khi đồng ý",if(localUsage.canRead()) "Đã cấp" else "Chưa cấp")
+                    row(this,"Mạng nội bộ","Wi-Fi trực tiếp",if(wifi()) "Sẵn sàng" else "Chưa sẵn sàng")
+                    addView(action("Cài đặt quyền thống kê") { localUsage.show() })
+                })
+                val mem=ActivityManager.MemoryInfo()
+                getSystemService(ActivityManager::class.java).getMemoryInfo(mem)
+                val disk=StatFs(Environment.getDataDirectory().absolutePath)
+                val battery=registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val level=battery?.getIntExtra(BatteryManager.EXTRA_LEVEL,-1) ?: -1
+                val scale=battery?.getIntExtra(BatteryManager.EXTRA_SCALE,-1) ?: -1
+                body.addView(section("Phần cứng & pin").apply {
+                    row(this,"Hãng / Model","",Build.MANUFACTURER+" "+Build.MODEL)
+                    row(this,"Android","",Build.VERSION.RELEASE)
+                    row(this,"Kiến trúc","",Build.SUPPORTED_ABIS.firstOrNull() ?: "—")
+                    row(this,"RAM tổng","",String.format(java.util.Locale.US,"%.1f GiB",mem.totalMem/1073741824.0))
+                    row(this,"Bộ nhớ còn trống","",String.format(java.util.Locale.US,"%.1f GiB",disk.availableBytes/1073741824.0))
+                    row(this,"Pin","",if(level>=0 && scale>0) "${level*100/scale}%" else "—")
+                })
             }
-            1 -> {
-                val b = block()
-                b.addView(label("Phần cứng & pin", 20f, true))
-                val mem = ActivityManager.MemoryInfo()
-                (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mem)
-                val stat = StatFs(Environment.getDataDirectory().absolutePath)
-                fun gb(n: Long) = String.format(java.util.Locale.US, "%.1f GB", n / 1073741824.0)
-                b.addView(label("RAM tổng: " + gb(mem.totalMem)))
-                b.addView(label("RAM khả dụng: " + gb(mem.availMem)))
-                b.addView(label("Bộ nhớ dữ liệu còn trống: " + gb(stat.availableBytes)))
-                val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-                b.addView(label("Pin: " + if (level >= 0 && scale > 0) "${level * 100 / scale}%" else "Không khả dụng"))
-                b.addView(action("Làm mới thông tin") { render() })
-                body.addView(b)
-                val c = block()
-                c.addView(label("Ứng dụng & lưu lượng", 18f, true))
-                c.addView(label("Thống kê chỉ đọc tại thiết bị khi người dùng đồng ý và nhấn làm mới. Không gửi thống kê ra mạng."))
-                c.addView(action("Mở thống kê sử dụng cục bộ") { localUsage.show() })
-                body.addView(c)
-            }
+            1 -> renderStats(body)
             2 -> {
-                val b = block()
-                b.addView(label("Quản lý", 20f, true))
-                b.addView(label("Không có lớp phủ hoặc dịch vụ chạy nền. Phiên LAN phải được mở tại đây."))
-                b.addView(label("Cài đặt cục bộ được bảo vệ bằng PIN phụ huynh. Nhắc nghỉ ngơi bằng thông báo, không khóa hệ điều hành."))
-                b.addView(action("Cài đặt phụ huynh") { parentSettings.open() })
-                b.addView(action("Hủy nhắc nghỉ ngơi") {
-                    RestReminder.cancel(this)
-                    Toast.makeText(this, "Đã hủy nhắc nghỉ ngơi", Toast.LENGTH_SHORT).show()
+                body.addView(section("Xác thực phụ huynh").apply {
+                    row(this,"PIN quản lý","Bảo vệ cài đặt trong ứng dụng",if(prefs.contains("parent_hash")) "Đã thiết lập" else "Chưa thiết lập")
+                    addView(action("Cài đặt / Thay đổi PIN") { parentSettings.open() })
                 })
-                b.addView(label(DailyRestReminder.description(this)))
-                b.addView(action("Hủy lịch nhắc hằng ngày") {
-                    DailyRestReminder.cancel(this)
-                    render()
+                body.addView(section("Thống kê & dữ liệu").apply {
+                    row(this,"Thu thập thống kê","Có thể thu hồi bất cứ lúc nào",if(localUsage.canRead()) "Đã cấp" else "Chưa cấp")
+                    row(this,"Lưu lịch sử","Xóa dữ liệu quá hạn",prefs.getInt("usage_retention_days",30).toString()+" ngày")
+                    row(this,"Đồng bộ","Không truyền lịch sử","Cục bộ")
+                    addView(action("Quản lý thống kê, giới hạn và xóa lịch sử") { localUsage.show() })
                 })
-                b.addView(action("Mở phiên nhận nhắc một lần qua LAN") { openLan(false) })
-                b.addView(action("Mở phiên nhận lịch hằng ngày qua LAN") { openLan(true) })
-                b.addView(label("Chọn đúng loại nhắc muốn nhận. Phiên LAN chỉ mở tại đây, tự đóng sau một yêu cầu hoặc 120 giây."))
-                body.addView(b)
+                body.addView(section("An toàn & giao diện").apply {
+                    row(this,"Mất mạng","Không khóa hệ điều hành","An toàn")
+                    addView(label(DailyRestReminder.description(this@MainActivity),13f))
+                    addView(action("Đặt lịch nhắc") { parentSettings.open() })
+                    addView(action("Hủy nhắc một lần") { RestReminder.cancel(this@MainActivity); render() })
+                    addView(action("Hủy lịch hằng ngày") { DailyRestReminder.cancel(this@MainActivity); render() })
+                    row(this,"Chủ đề","Theo Android","Hệ thống")
+                })
             }
-            else -> {
-                val b = block()
-                b.addView(label("Thông tin phần mềm", 20f, true))
-                b.addView(label("Family Control hỗ trợ quản lý thời gian sử dụng thiết bị gia đình."))
-                b.addView(label("Phiên bản " + packageManager.getPackageInfo(packageName, 0).versionName + " · Ứng viên kiểm thử, chưa phát hành chính thức."))
-                b.addView(label("Chỉ mở phiên LAN có xác nhận tại chỗ. Không tự khởi động hoặc gửi thống kê qua mạng."))
-                b.addView(label("Phát triển hệ thống bởi tamnv2"))
-                body.addView(b)
-            }
+            else -> body.addView(section("Thông tin phần mềm").apply {
+                addView(label("Family Control hỗ trợ quản lý thời gian sử dụng thiết bị gia đình. Chỉ đọc thống kê khi được cho phép, không đọc nội dung cá nhân, không gửi qua Internet."))
+                addView(label("Chủ thiết bị có thể dừng, thu hồi quyền hoặc gỡ ứng dụng qua Android."))
+                addView(label("Phiên bản "+version()+" · Ứng viên kiểm thử",13f))
+                addView(action("Xác thực phụ huynh") { parentSettings.open() })
+            })
         }
-        val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setBackgroundColor(panel) }
-        listOf("Thiết bị", "Thống kê", "Quản lý", "Thông tin").forEachIndexed { index, title ->
-            val view = TextView(this).apply {
-                text = title; gravity = Gravity.CENTER; textSize = 12f
-                setTextColor(if (page == index) accent else muted)
-                setPadding(dp(2), dp(16), dp(2), dp(16))
-                setOnClickListener { page = index; render() }
-                isFocusable = true
-            }
-            nav.addView(view, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        root.addView(nav)
+        root.addView(label("Family Control "+version()+" · tamnv2",11f).apply { gravity=Gravity.CENTER; setPadding(0,dp(8),0,dp(10)) })
         setContentView(root)
         root.requestApplyInsets()
     }

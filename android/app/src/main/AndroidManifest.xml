@@ -6,6 +6,7 @@
     <application android:allowBackup="false" android:label="Family Control" android:icon="@drawable/ic_family" android:theme="@style/AppTheme" android:supportsRtl="true">
         <receiver android:name=".RestReminder" android:exported="false"/>
         <receiver android:name=".DailyRestReminder" android:exported="false"/>
+        <activity android:name=".RestActivity" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
