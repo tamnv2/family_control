@@ -1,0 +1,95 @@
+name: Android foreground LAN lifecycle test
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lan-service-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install emulator dependencies
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name fc-lan --package "system-images;android-35;google_apis;x86_64"
+      - name: Build debug test APK
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+      - name: Validate explicit start, background survival and explicit stop
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo chmod a+rw /dev/kvm
+          export ADB="$ANDROID_HOME/platform-tools/adb"
+          "$ANDROID_HOME/emulator/emulator" -avd fc-lan -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data > evidence/emulator.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          timeout 180 "$ADB" wait-for-device
+          timeout 180 bash -c 'until [ "$("$ADB" shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          "$ADB" shell input keyevent 82
+          "$ADB" shell wm size 1080x1920
+          "$ADB" shell wm density 300
+          "$ADB" install android/app/build/outputs/apk/debug/app-debug.apk
+          pkg=io.github.tamnv2.familycontrol.dev
+          "$ADB" shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+          "$ADB" shell am start -W -n "$pkg/io.github.tamnv2.familycontrol.MainActivity"
+          sleep 2
+          tap_text(){
+            "$ADB" shell uiautomator dump /sdcard/fc-ui.xml >/dev/null
+            "$ADB" pull /sdcard/fc-ui.xml /tmp/fc-ui.xml >/dev/null
+            xy=$(python3 -c 'import re,sys,xml.etree.ElementTree as E; r=E.parse("/tmp/fc-ui.xml").getroot(); n=next(x for x in r.iter("node") if x.get("text")==sys.argv[1] and x.get("clickable")=="true"); a,b,c,d=map(int,re.findall(r"\d+",n.get("bounds"))); print((a+c)//2,(b+d)//2)' "$1")
+            "$ADB" shell input tap $xy
+            sleep 2
+          }
+          is_running(){
+            "$ADB" shell dumpsys activity services "$pkg" > /tmp/fc-services.txt
+            grep -Fq 'LanService' /tmp/fc-services.txt && grep -Fq 'isForeground=true' /tmp/fc-services.txt
+          }
+          if is_running; then echo "Service ran without user action";exit 1;fi
+          tap_text "Bật kết nối LAN"
+          tap_text "Bật"
+          is_running || { echo "No foreground LAN service";exit 1; }
+          "$ADB" exec-out screencap -p > evidence/enabled.png
+          "$ADB" shell input keyevent KEYCODE_HOME
+          sleep 8
+          is_running || { echo "LAN service stopped when leaving APK";exit 1; }
+          "$ADB" shell dumpsys activity services "$pkg" > evidence/background-service.txt
+          "$ADB" shell cmd statusbar expand-notifications
+          sleep 2
+          "$ADB" exec-out screencap -p > evidence/notification.png
+          "$ADB" shell cmd statusbar collapse
+          "$ADB" shell am start -W -n "$pkg/io.github.tamnv2.familycontrol.MainActivity"
+          sleep 2
+          tap_text "Tắt kết nối LAN"
+          sleep 6
+          if is_running; then echo "Service survived explicit stop";exit 1;fi
+          "$ADB" shell input keyevent KEYCODE_HOME
+          "$ADB" shell am start -W -n "$pkg/io.github.tamnv2.familycontrol.MainActivity"
+          sleep 3
+          if is_running; then echo "Service restarted after explicit stop";exit 1;fi
+          "$ADB" exec-out screencap -p > evidence/stopped.png
+          echo "PASS: explicit start, foreground service survives Home, explicit stop persists."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: foreground-lan-lifecycle-evidence
+          path: evidence/
+          if-no-files-found: warn
