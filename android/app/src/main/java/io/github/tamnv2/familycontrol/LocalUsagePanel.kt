@@ -20,6 +20,7 @@ import java.time.LocalDate
 import org.json.JSONObject
 import android.widget.CheckBox
 import android.widget.EditText
+import familycontrol.core.UsageLimit
 import java.util.concurrent.Executors
 
 /**
@@ -32,7 +33,9 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
     private var generation = 0
     private var closed = false
     private val history = activity.getSharedPreferences("usage_daily_totals", Context.MODE_PRIVATE)
-    private data class Report(val text: String, val day: Long, val appMillis: Long?, val wifi: Pair<Long,Long>?, val mobile: Pair<Long,Long>?)
+    private data class AppTotal(val packageName: String, val label: String, val millis: Long)
+    private data class Report(val text: String, val day: Long, val appMillis: Long?, val wifi: Pair<Long,Long>?, val mobile: Pair<Long,Long>?, val apps: List<AppTotal>)
+    private val limits = activity.getSharedPreferences("local_usage_limits", Context.MODE_PRIVATE)
     private var latest: Report? = null
 
     private fun retention() = prefs.getInt("usage_retention_days", 30).coerceIn(1,365)
@@ -98,7 +101,7 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
             setPadding(p, p, p, p)
         }
         val description = TextView(activity).apply {
-            text = "Đọc thống kê thời gian sử dụng và lưu lượng tổng hợp hôm nay. Chỉ hiển thị trên thiết bị này, không gửi qua mạng. Có thể tự chọn lưu tổng hợp theo ngày; không lưu tên ứng dụng hoặc lịch sử truy cập. Android có thể không cung cấp đủ dữ liệu."
+            text = "Đọc thống kê thời gian sử dụng và lưu lượng tổng hợp hôm nay. Chỉ hiển thị trên thiết bị này, không gửi qua mạng. Có thể tự chọn lưu tổng hợp theo ngày; không lưu lịch sử truy cập chi tiết. Giới hạn do bạn chọn chỉ lưu mã ứng dụng và số phút tại máy. Android có thể không cung cấp đủ dữ liệu."
         }
         val status = TextView(activity)
         val result = TextView(activity).apply { setTextIsSelectable(false) }
@@ -111,19 +114,21 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
         val save = Button(activity).apply { text = "Lưu tổng hợp hôm nay"; isAllCaps = false }
         val historyButton = Button(activity).apply { text = "Lịch sử tổng hợp cục bộ"; isAllCaps = false }
         val retentionButton = Button(activity).apply { text = "Thời gian lưu: "+retention()+" ngày"; isAllCaps = false }
+        val limitsButton = Button(activity).apply { text = "Giới hạn ứng dụng cục bộ"; isAllCaps = false }
         val delete = Button(activity).apply { text = "Xóa toàn bộ lịch sử"; isAllCaps = false }
         fun state() {
             refresh.isEnabled = consent.isChecked
             grant.isEnabled = consent.isChecked
             save.isEnabled = consent.isChecked && latest != null && allowed()
             historyButton.isEnabled = consent.isChecked && allowed()
+            limitsButton.isEnabled = consent.isChecked && allowed()
             status.text = if (allowed()) "Quyền thống kê: đã cấp" else "Quyền thống kê: chưa cấp"
         }
         consent.setOnCheckedChangeListener { _, checked ->
             prefs.edit().putBoolean("usage_local_consent", checked).apply()
             generation++
             latest = null
-            if (!checked) clearHistory()
+            if (!checked) { clearHistory(); limits.edit().clear().apply() }
             result.text = ""
             state()
         }
@@ -148,7 +153,7 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
                         if (!closed && token == generation && dialog?.isShowing == true &&
                             consent.isChecked && allowed()) {
                             latest = report
-                            result.text = report?.text ?: "Không đọc được dữ liệu từ Android."
+                            result.text = report?.let { renderReport(it) } ?: "Không đọc được dữ liệu từ Android."
                             state()
                         } else if (!closed && token == generation && dialog?.isShowing == true) {
                             result.text = "Quyền đã thay đổi. Không hiển thị dữ liệu."
@@ -191,6 +196,14 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
             }
             d.show()
         }
+        limitsButton.setOnClickListener {
+            if (consent.isChecked && allowed()) {
+                val report = latest
+                editLimits(report?.apps.orEmpty()) {
+                    latest?.let { result.text = renderReport(it) }
+                }
+            }
+        }
         delete.setOnClickListener {
             AlertDialog.Builder(activity).setTitle("Xóa toàn bộ lịch sử?")
                 .setMessage("Chỉ xóa tổng hợp đã lưu trong Family Control.")
@@ -201,7 +214,7 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
                     state()
                 }.show()
         }
-        listOf(description, consent, status, grant, refresh, save, historyButton, retentionButton, delete, result).forEach { body.addView(it) }
+        listOf(description, consent, status, grant, refresh, save, historyButton, retentionButton, limitsButton, delete, result).forEach { body.addView(it) }
         state()
         val scroll = ScrollView(activity).apply { addView(body) }
         dialog = AlertDialog.Builder(activity).setTitle("Thống kê cục bộ")
@@ -209,6 +222,59 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
                 it.setOnDismissListener { generation++; latest = null; dialog = null }
                 it.show()
             }
+    }
+
+    private fun renderReport(report: Report): String {
+        val warnings = report.apps.mapNotNull { app ->
+            val limit = limits.getInt(app.packageName, 0)
+            if (UsageLimit.reached(app.millis, limit)) "${app.label}: đã đạt giới hạn $limit phút"
+            else null
+        }
+        val summary = if (warnings.isEmpty()) "" else "\n\nCảnh báo giới hạn:\n" + warnings.joinToString("\n")
+        return report.text + summary
+    }
+
+    private fun editLimits(apps: List<AppTotal>, changed: () -> Unit) {
+        val labels = apps.associate { it.packageName to it.label }
+        val ids = (labels.keys + limits.all.keys).distinct().sortedBy { labels[it] ?: it }
+        if (ids.isEmpty()) {
+            AlertDialog.Builder(activity).setTitle("Giới hạn cục bộ")
+                .setMessage("Hãy đọc thống kê hôm nay trước để chọn ứng dụng. Không có dữ liệu được tải qua mạng.")
+                .setPositiveButton("Đóng", null).show()
+            return
+        }
+        val choices = ids.map { id ->
+            val limit = limits.getInt(id, 0)
+            (labels[id] ?: id) + if (limit > 0) " · $limit phút" else " · chưa đặt"
+        }.toTypedArray()
+        AlertDialog.Builder(activity).setTitle("Giới hạn ứng dụng")
+            .setItems(choices) { _, index ->
+                val id = ids[index]
+                val input = EditText(activity).apply {
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    filters = arrayOf(android.text.InputFilter.LengthFilter(4))
+                    setText(limits.getInt(id, 0).toString())
+                }
+                val d = AlertDialog.Builder(activity).setTitle(labels[id] ?: id)
+                    .setMessage("Nhập 1–1440 phút mỗi ngày; 0 để bỏ giới hạn. Cảnh báo hiển thị khi bạn chủ động đọc thống kê. Không khóa ứng dụng, không chạy nền.")
+                    .setView(input).setNegativeButton("Hủy", null).setPositiveButton("Lưu", null).create()
+                d.setOnShowListener {
+                    d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val limit = input.text.toString().toIntOrNull()
+                        if (!prefs.getBoolean("usage_local_consent", false) || !allowed()) {
+                            d.dismiss()
+                        } else if (limit == null || !UsageLimit.valid(limit)) {
+                            input.error = "Nhập từ 0 đến 1440"
+                        } else {
+                            if (limit == 0) limits.edit().remove(id).apply()
+                            else limits.edit().putInt(id, limit).apply()
+                            changed()
+                            d.dismiss()
+                        }
+                    }
+                }
+                d.show()
+            }.setNegativeButton("Đóng", null).show()
     }
 
     @Suppress("DEPRECATION")
@@ -223,11 +289,13 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
         val lines = StringBuilder("Ứng dụng · thời gian foreground Android báo cáo\n")
         val entries = stats.values.filter { it.totalTimeInForeground > 0 }.sortedByDescending { it.totalTimeInForeground }
         if (entries.isEmpty()) lines.append("Không có dữ liệu khả dụng.\n")
+        val apps = ArrayList<AppTotal>()
         for (entry in entries.take(100)) {
             val label = try {
                 val pm = activity.packageManager
                 pm.getApplicationLabel(pm.getApplicationInfo(entry.packageName, 0)).toString()
             } catch (_: Exception) { entry.packageName }
+            apps.add(AppTotal(entry.packageName, label.take(100), entry.totalTimeInForeground))
             val minutes = entry.totalTimeInForeground / 60000
             lines.append(label.take(100)).append(": ").append(minutes / 60).append("h ").append(minutes % 60).append("p\n")
         }
@@ -247,6 +315,6 @@ class LocalUsagePanel(private val activity: Activity, private val prefs: SharedP
         lines.append("\n\nSố liệu có thể trễ hoặc không đầy đủ; không phải phép đo thời gian thực.")
         lines.append("\nTổng foreground có thể cộng chồng khi nhiều ứng dụng hoạt động cùng lúc.")
         val day = java.time.Instant.ofEpochMilli(start).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
-        return Report(lines.toString(), day, if (entries.isEmpty()) null else entries.sumOf { it.totalTimeInForeground }, wifi, mobile)
+        return Report(lines.toString(), day, if (entries.isEmpty()) null else entries.sumOf { it.totalTimeInForeground }, wifi, mobile, apps)
     }
 }

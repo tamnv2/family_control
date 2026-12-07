@@ -64,6 +64,7 @@ class MainActivity : Activity() {
     }
     override fun onStop() {
         if (::lanReminder.isInitialized) lanReminder.close()
+        if (::localUsage.isInitialized) localUsage.hide()
         super.onStop()
     }
     override fun onDestroy() {
