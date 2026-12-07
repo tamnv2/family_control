@@ -1,6 +1,6 @@
 # Family Control — kiểm thử thiết bị thật
 
-Chỉ sử dụng thiết bị thuộc quyền quản lý của gia đình và có sự biết rõ. Tải cặp artifact ứng viên từ cùng một workflow run; đối chiếu SHA-256 trong mỗi gói. EXE không có chữ ký Authenticode; APK không debug, được ký bằng khóa chủ dự án. Kiểm tra đúng tên phiên bản 1.0.0-rc.3. Không gửi mật khẩu, mã phiên, chứng chỉ thiết bị hay thông tin hoạt động cá nhân lên GitHub.
+Chỉ sử dụng thiết bị thuộc quyền quản lý của gia đình và có sự biết rõ. Tải cặp artifact ứng viên từ cùng một workflow run; đối chiếu SHA-256 trong mỗi gói. EXE không có chữ ký Authenticode; APK không debug, được ký bằng khóa chủ dự án. Kiểm tra đúng tên phiên bản 1.0.0-rc.5. Không gửi mật khẩu, mã phiên, chứng chỉ thiết bị hay thông tin hoạt động cá nhân lên GitHub.
 
 1. Windows 10/11 x64: mở EXE, kiểm tra bố cục và tiếng Việt, đổi sáng/tối/tự động, lưu và mở lại. Chọn thiết bị sau lần xác thực, đổi biệt danh, quên thiết bị.
 2. Android 10+ (ít nhất Android 10 và một phiên bản Android mới nếu có): cài APK, mở app, kiểm tra model, RAM, pin, UUID, đổi tên và chủ đề sáng/tối. Đóng/mở lại, xác nhận dữ liệu cục bộ.
@@ -13,3 +13,6 @@ Chỉ sử dụng thiết bị thuộc quyền quản lý của gia đình và c
 9. Khi có build kế tiếp cùng application ID và khóa ký, kiểm tra cài đè giữ UUID, biệt danh, cấu hình, lịch sử. RC này chưa có bằng chứng cài đè bản chính thức trước đó.
 
 Báo lại PASS/FAIL từng mục, model/Android, Windows version, lỗi quan sát và mức sử dụng tài nguyên. Không cần cung cấp mật khẩu hay nội dung thống kê riêng. Stable release vẫn yêu cầu các gate thực tế đạt.
+
+## RC5 foreground LAN
+Bật LAN, cấp quyền thông báo, ghép nối một lần, về Home/mở app khác và kiểm tra EXE gửi nhắc qua TLS. Đổi Wi-Fi rồi quay lại, xác minh tự nhận diện. Tắt thông báo dịch vụ và xác minh listener dừng; bật lại qua APK. Dừng qua nút thông báo, xác minh EXE offline, không tự khởi động lại. Thu hồi tại APK và kiểm tra khóa cũ bị từ chối. Sau force-stop hoặc reboot cần mở APK lại để kích hoạt. Không coi foreground service là đảm bảo hoạt động trong Doze. Đo mức pin thực tế khi dịch vụ bật.

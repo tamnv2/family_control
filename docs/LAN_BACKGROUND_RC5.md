@@ -1,0 +1,5 @@
+# RC5 — Dịch vụ LAN hiển thị thường trực
+Android sử dụng foreground service connectedDevice do người dùng bật trong ứng dụng, notification thường trực có nút Dừng kết nối. Quyền CHANGE_NETWORK_STATE là điều kiện khai báo FGS connectedDevice từ API 34, ứng dụng không thay đổi cấu hình Wi-Fi. Không chạy dịch vụ nếu thông báo bị tắt; nếu bị thu hồi khi đang chạy, kiểm tra và dừng. Không boot receiver, START_NOT_STICKY, không wake lock hoặc miễn tối ưu pin. Khi mở APK lại, nếu tùy chọn LAN vẫn bật thì có thể bắt đầu lại từ màn hình hiển thị.
+- Chỉ xác nhận ghép nối mới khi MainActivity đang hiển thị; không mở dialog từ nền. Sau ghép nối, nhắc một lần, lịch hằng ngày và hủy ghép nối có xác thực tiếp tục hoạt động khi chuyển app hoặc về Home.
+- Dùng callback mạng để tái tạo socket khi Wi-Fi đổi; không gửi dữ liệu hoạt động ứng dụng, không dùng mạng di động/VPN. Không có dữ liệu từ xa, không khóa hệ điều hành.
+- Android/nhà sản xuất có thể ngừng dịch vụ khi Doze, force-stop hoặc hạn chế tài nguyên. Không tự khởi động sau reboot. Thiết bị có quyền dừng/thu hồi/gỡ. Cần thử thực tế trước stable.

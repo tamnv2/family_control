@@ -185,7 +185,7 @@ impl FamilyApp {
                     else if ui.add_enabled(self.pending.is_none(),egui::Button::new("Kết nối")).clicked(){pair=Some(f.clone());}
                 });
             }
-            if self.discovered.is_empty(){ui.small("Mở Family Control trên Android, bật LAN một lần và cùng Wi-Fi.");}
+            if self.discovered.is_empty(){ui.small("Bật dịch vụ LAN trên Android và cùng Wi-Fi. Mở APK để xác nhận lần đầu.");}
             if let Some(f)=pair{self.begin_pair(ctx,f);}
             if !self.result.is_empty(){ui.label(&self.result);}
         });
@@ -379,7 +379,7 @@ impl eframe::App for FamilyApp {
         });
         */
         egui::TopBottomPanel::bottom("footer").show(ctx, |ui| {
-            ui.horizontal(|ui| { ui.small("Phát triển hệ thống bởi tamnv2"); ui.separator(); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.small("Family Control · 1.0.0-rc.4"); }); });
+            ui.horizontal(|ui| { ui.small("Phát triển hệ thống bởi tamnv2"); ui.separator(); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.small("Family Control · 1.0.0-rc.5"); }); });
         });
         egui::SidePanel::left("navigation").exact_width(175.0).show(ctx, |ui| {
             ui.add_space(16.0);
@@ -420,7 +420,7 @@ impl eframe::App for FamilyApp {
                 _ => {
                     ui.heading("Thông tin phần mềm");
                     ui.label("Family Control hỗ trợ phụ huynh nhắc nghỉ ngơi và quản lý thời gian một cách minh bạch.");
-                    ui.label("Không cloud, không theo dõi bí mật, không chặn gỡ cài đặt. Ghép nối một lần, tự xác thực qua LAN khi APK mở.");
+                    ui.label("Không cloud, không theo dõi bí mật, không chặn gỡ cài đặt. Ghép nối một lần, tự xác thực qua LAN khi dịch vụ APK đang bật.");
                     ui.label("Bản ứng viên chưa xác minh trên thiết bị thật. Windows EXE chưa có chữ ký Authenticode.");
                     ui.hyperlink_to("Mã nguồn GitHub", "https://github.com/tamnv2/family_control");
                 }

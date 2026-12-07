@@ -20,14 +20,13 @@ import android.view.WindowInsets
 import android.widget.*
 import java.util.UUID
 
-/** Local development build. Network access is limited to an explicitly opened LAN reminder session. No background service or system overlay.
+/** Local development build. Network access is limited to the user-enabled visible LAN service. No system overlay.
  * Local statistics are opt-in and user-triggered only. */
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("preview", Context.MODE_PRIVATE) }
     private var page = 0
     private lateinit var localUsage: LocalUsagePanel
     private lateinit var parentSettings: ParentSettings
-    private lateinit var lanReminder: PairedLan
     private lateinit var root: LinearLayout
     private var statistics: LocalUsagePanel.Dashboard? = null
     private var reading = false
@@ -156,16 +155,18 @@ class MainActivity : Activity() {
         if (!prefs.contains("id")) prefs.edit().putString("id", UUID.randomUUID().toString()).apply()
         localUsage = LocalUsagePanel(this, prefs)
         parentSettings = ParentSettings(this, prefs)
-        lanReminder = PairedLan(this,prefs) { if(!isFinishing&&!isDestroyed&&::root.isInitialized)render() }
+        LanService.ensureChannel(this)
         render()
     }
     override fun onResume() {
         super.onResume()
-        if (::lanReminder.isInitialized) lanReminder.resume()
+        LanService.attach(this)
+        if(LanService.enabled(this)&&!LanService.active()&&LanService.notificationsAvailable(this)) LanService.start(this)
         if (::root.isInitialized) render()
     }
+    override fun onPause(){LanService.detach(this);super.onPause()}
+    fun refreshLanUi(){if(!isFinishing&&!isDestroyed&&::root.isInitialized&&page==0)render()}
     override fun onStop() {
-        if (::lanReminder.isInitialized) lanReminder.pause()
         if (::localUsage.isInitialized) localUsage.hide()
         ++statsGeneration
         statistics=null; reading=false; statsStatus="Chưa đọc thống kê"
@@ -230,21 +231,21 @@ class MainActivity : Activity() {
                     addView(action("Đổi tên ghi nhớ") { rename() })
                 })
                 body.addView(section("Kết nối & lịch").apply {
-                    row(this,"Máy điều khiển","Ghép nối một lần",if(lanReminder.paired()) "Đã ghép nối" else "Chưa ghép nối")
-                    row(this,"Tìm thiết bị","Cùng Wi-Fi",lanReminder.state())
+                    row(this,"Máy điều khiển","Ghép nối một lần",if(LanService.paired(this@MainActivity)) "Đã ghép nối" else "Chưa ghép nối")
+                    row(this,"Dịch vụ kết nối","Có thể dừng trong thông báo",LanService.state(this@MainActivity))
                     addView(label(DailyRestReminder.description(this@MainActivity),13f))
-                    addView(action(if(lanReminder.enabled()) "Tắt kết nối LAN" else "Bật kết nối LAN") {
-                        if(lanReminder.enabled()) lanReminder.setEnabled(false)
+                    addView(action(if(LanService.enabled(this@MainActivity)) "Tắt kết nối LAN" else "Bật kết nối LAN") {
+                        if(LanService.enabled(this@MainActivity)) {LanService.stop(this@MainActivity);render()}
                         else android.app.AlertDialog.Builder(this@MainActivity).setTitle("Bật tìm thiết bị LAN")
-                            .setMessage("Family Control sẽ tự xuất hiện trên EXE cùng Wi-Fi khi ứng dụng đang mở. Ghép nối cần xác nhận lần đầu, chỉ nhận nhắc nghỉ ngơi và lịch. Có thể tắt bất cứ lúc nào.")
-                            .setNegativeButton("Hủy",null).setPositiveButton("Bật"){_,_->lanReminder.setEnabled(true)}.show()
+                            .setMessage("Family Control giữ kết nối cùng Wi-Fi kể cả khi chuyển sang ứng dụng khác. Có thông báo thường trực và nút dừng. Chỉ nhận nhắc nghỉ ngơi và lịch; không đọc thống kê qua mạng. Lần đầu ghép nối cần mở APK để xác nhận.")
+                            .setNegativeButton("Hủy",null).setPositiveButton("Bật"){_,_->enableLan()}.show()
                     })
-                    if(lanReminder.paired()) addView(action("Thu hồi ghép nối tại thiết bị") {
+                    if(LanService.paired(this@MainActivity)) addView(action("Thu hồi ghép nối tại thiết bị") {
                         android.app.AlertDialog.Builder(this@MainActivity).setTitle("Thu hồi kết nối?")
                             .setMessage("Xóa quyền của EXE và hủy lịch nhắc hiện tại.")
-                            .setNegativeButton("Hủy",null).setPositiveButton("Thu hồi"){_,_->lanReminder.revoke()}.show()
+                            .setNegativeButton("Hủy",null).setPositiveButton("Thu hồi"){_,_->LanService.revoke(this@MainActivity)}.show()
                     })
-                    addView(action("Kiểm tra / tìm lại mạng") { lanReminder.stop();lanReminder.start();render() })
+                    addView(action("Kiểm tra / tìm lại mạng") { LanService.retry(this@MainActivity);render() })
                 })
                 body.addView(section("Quyền cần thiết").apply {
                     row(this,"Thông báo","Nhắc nghỉ ngơi",if(notificationPermission()) "Đã cấp" else "Chưa cấp")
@@ -302,6 +303,24 @@ class MainActivity : Activity() {
         root.addView(label("Family Control "+version()+" · tamnv2",11f).apply { gravity=Gravity.CENTER; setPadding(0,dp(8),0,dp(10)) })
         setContentView(root)
         root.requestApplyInsets()
+    }
+    private fun enableLan(){
+        LanService.ensureChannel(this)
+        if(!LanService.notificationsAvailable(this)){
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),94)
+            }else startActivity(Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID,"family_control_lan"))
+            Toast.makeText(this,"Cần cho phép thông báo để bật dịch vụ LAN.",Toast.LENGTH_LONG).show()
+            return
+        }
+        if(!LanService.start(this))Toast.makeText(this,"Không khởi động được dịch vụ LAN.",Toast.LENGTH_LONG).show()
+        render()
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==94&&grantResults.firstOrNull()==android.content.pm.PackageManager.PERMISSION_GRANTED&&!isFinishing)enableLan()
     }
     private fun rename() {
         val input = EditText(this).apply { setSingleLine(true); setText(prefs.getString("alias", Build.MODEL)); filters = arrayOf(android.text.InputFilter.LengthFilter(60)) }

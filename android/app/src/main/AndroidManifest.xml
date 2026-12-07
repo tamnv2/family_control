@@ -3,7 +3,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <application android:allowBackup="false" android:label="Family Control" android:icon="@drawable/ic_family" android:theme="@style/AppTheme" android:supportsRtl="true">
+        <service android:name=".LanService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="false"/>
         <receiver android:name=".RestReminder" android:exported="false"/>
         <receiver android:name=".DailyRestReminder" android:exported="false"/>
         <activity android:name=".RestActivity" android:exported="false"/>
